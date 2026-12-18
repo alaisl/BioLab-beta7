@@ -518,8 +518,13 @@ function visualPieces(value,pageAllowed=()=>true){
 function visualCanonical(value,pageAllowed){
  return visualPieces(value,pageAllowed).map(p=>p.type?'[['+p.type+':'+JSON.stringify(p.data)+']]':p.text).join('\n');
 }
+// Omit only explicit "not applicable" placeholders on conceptual schematics.
+function figureFields(d){
+ const schematic=d.kind==='schematic',na=s=>typeof s==='string'&&/^(?:non applicable|sans objet|n\/?a)[.!]?$/i.test(s.trim());
+ return [['Axes / repères',d.axes], [schematic?'Contexte du schéma':'Conditions et témoins',d.conditions], [schematic?'Éléments représentés':'Observations',d.observations], ['Interprétation',d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation],['Limites',d.limits]].filter(([title,value],i)=>!(schematic&&i<2&&na(value)));
+}
 function visualSummary(type,d){
- if(type==='FIGURE')return '**Figure : '+d.title+' ('+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page+(d.locator?' · '+d.locator:'')+', lecture IA '+({legible:'lisible',partial:'partielle',unreadable:'illisible'}[d.readability])+')**\nAxes / repères : '+d.axes+'\nConditions : '+d.conditions+'\nObservations : '+(d.observations.join(' ; ')||'non lisibles')+'\nInterprétation : '+(d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation)+'\nLimites : '+d.limits;
+ if(type==='FIGURE')return '**Figure : '+d.title+' ('+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page+(d.locator?' · '+d.locator:'')+', lecture IA '+({legible:'lisible',partial:'partielle',unreadable:'illisible'}[d.readability])+')**\n'+figureFields(d).map(([title,value])=>title+' : '+(Array.isArray(value)?value.join(' ; ')||'non lisibles':value)).join('\n');
  const origin=d.origin==='schematic'?'Schéma qualitatif, aucune donnée expérimentale'+(d.sourceLabel&&d.page?' · source : '+d.sourceLabel+' · page '+d.page:''):(d.origin==='reported'?'Valeurs relevées par IA, à vérifier':'Valeurs estimées par IA, à vérifier')+' · '+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page;
  let extra='';
  if(d.kind==='mechanism')extra=bioSceneDescription(d.diagram);
@@ -539,7 +544,7 @@ function renderScientificVisual(parent,type,d,context){
  el('h3',d.title,card);
  const flag=el('small',type==='FIGURE'?'Analyse IA de la figure · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible',unreadable:'illisible'}[d.readability]):d.origin==='schematic'?'Schéma qualitatif · aucune donnée expérimentale':(d.origin==='estimated'?'Données estimées par IA':'Données relevées par IA')+' · à vérifier, page '+d.page,card);flag.className='scientific-visual-status';if(d.sourceLabel&&d.page)el('p',d.sourceLabel+' · page '+d.page+(d.locator?' · '+d.locator:''),card).className='scientific-visual-provenance';
  if(type==='FIGURE'){
-  for(const [title,content] of [['Axes / repères',d.axes],['Conditions et témoins',d.conditions],['Observations',d.observations],['Interprétation',d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation],['Limites',d.limits]]){el('h4',title,card);if(Array.isArray(content)){if(!content.length)el('p','Non lisibles.',card);else {const ul=el('ul',null,card);for(const x of content)el('li',x,ul)}}else el('p',content,card);}
+  for(const [title,content] of figureFields(d)){el('h4',title,card);if(Array.isArray(content)){if(!content.length)el('p','Non lisibles.',card);else {const ul=el('ul',null,card);for(const x of content)el('li',x,ul)}}else el('p',content,card);}
  }else if(d.kind==='mechanism'){
   el('figcaption',d.caption,card);bioSceneRender(card,d.diagram);
  }else{
@@ -593,9 +598,17 @@ function appendVisualOriginal(card,d,context){
  }
 }
 function renderVisualText(parent,value,plain,context){
- if(!/\[\[(FIGURE|VISUAL):/.test(String(value)))return plain(parent,value,context);
+ const refused=s=>String(s).trim()==='[Représentation indisponible : données non conformes ou source non identifiée.]';
+ if(!/\[\[(FIGURE|VISUAL):/.test(String(value))&&!String(value).split('\n').some(refused))return plain(parent,value,context);
  const box=el('div',null,parent);let text=[];const flush=()=>{if(text.some(s=>s.trim()))plain(box,text.join('\n'),context);text=[]};
- for(const p of visualPieces(value,context?.pageAllowed||(()=>true))){if(p.type){flush();renderScientificVisual(box,p.type,p.data,context)}else text.push(p.text)}flush();return box;
+ for(const p of visualPieces(value,context?.pageAllowed||(()=>true))){
+  if(p.type){flush();renderScientificVisual(box,p.type,p.data,context)}
+  else if(refused(p.text)){
+   flush();const notice=el('div',null,box);notice.className='scientific-visual-unavailable';el('strong','Schéma IA non affiché',notice);el('p','Données non conformes ou source non identifiée : aucun dessin n’a été inventé.',notice);
+   el('small','L’explication est conservée. Consulte la diapositive originale pour vérifier le mécanisme.',notice);
+   if(context?.currentPage)appendVisualOriginal(notice,{page:context.currentPage},context);
+  }else text.push(p.text)
+ }flush();return box;
 }
 function renderTutorText(parent,value,context){return renderVisualText(parent,value,renderTutorTextPlain,context);}
 function linkedRenderCorrection(parent,value,context){return renderVisualText(parent,value,linkedRenderCorrectionPlain,context);}
@@ -607,7 +620,7 @@ function renderTutorTextPlain(parent,value){
  const lines=decodeTextEntities(value).replace(/\r\n?/g,'\n').replace(/[^\S\n]+(?=#{2,6}\s)/g,'\n').split('\n');
  let section=box,list=null;
  function body(text){for(const raw of text.replace(/[^\S\n]+(?=\d+\.\s+(?:\*\*|[A-ZÀ-Ü]))/g,'\n').replace(/[^\S\n]+(?=-\s+(?:\([a-z]\)|\*\*))/g,'\n').split('\n')){const line=raw.trim();if(!line){list=null;continue}const item=line.match(/^(?:[-*•]\s+|(\d+)\.\s+)(.+)$/);if(item){const tag=item[1]?'ol':'ul';if(!list||list.tagName.toLowerCase()!==tag){list=el(tag,null,section);if(item[1])list.start=Number(item[1])}inline(el('li',null,list),item[2]);}else{list=null;inline(el('p',null,section),line)}}}
- for(const raw of lines){const line=raw.trim();if(!line){list=null;continue}const h=line.match(/^#{1,6}\s+(.+)$/);if(!h){body(line);continue}list=null;section=el('div',null,box);section.className='tutor-section';const text=h[1];const k=text.match(known);let title='',rest='';if(k){title=k[1];rest=text.slice(title.length).trim()}else if(text.length<=85&&!/[.!?]\s/.test(text)){title=text}else{title='';rest=text}if(title){inline(el('h3',null,section),title);if(/question/i.test(title))section.classList.add('tutor-question')}if(rest)body(rest)}return box;
+ for(const raw of lines){const line=raw.trim();if(!line){list=null;continue}const h=line.match(/^#{1,6}\s+(.+)$/);if(!h){body(line);continue}list=null;section=el('div',null,box);section.className='tutor-section';const text=h[1];const k=text.match(known);let title='',rest='';if(k){title=k[1];rest=text.slice(title.length).trim()}else if(text.length<=85&&!/[.!?]\s/.test(text)){title=text}else{title='';rest=text}if(title){inline(el('h3',null,section),title);if(/^(?:[IVX]+\.\s*)?Idée (?:essentielle|principale)$/i.test(title))section.classList.add('tutor-essential');if(/question/i.test(title))section.classList.add('tutor-question')}if(rest)body(rest)}return box;
 }
 
 // Dedicated safe renderer for revision sheets; preserve explicit Markdown hierarchy.
@@ -919,7 +932,14 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
  function priorTeaching(){return saved.get(legacyKey())||null;}
  function visibleHistory(){return current?.history||priorTeaching()?.history||[];}
  function activeExplanation(){return current?.explanation||(level.value==='detail'&&corrected(scientific.get(scienceKey(n))))||priorTeaching()?.explanation||'';}
- function display(){output.replaceChildren();history.replaceChildren();question.value='';current=saved.get(key())||null;const row=scientific.get(scienceKey(n)),checked=level.value==='detail'&&corrected(row),legacy=priorTeaching(),shown=activeExplanation();if(shown){el('h3',current?'Comprendre la diapo':checked?'Explication contrôlée par IA':'Explication enregistrée',output);if(!current)el('small','Explication existante · améliore-la à la demande sans réanalyser le chapitre.',output);const embedded=BioLabRecall.LEVELS.includes(level.value)?BioLabRecall.extract(shown):null;renderTutorText(output,embedded?.body||shown,{pageAllowed:p=>p===n});el('small','État : '+(current?.state||legacy?.state||'À revoir'),output);const other=[['Contrôle scientifique précédent',checked],['Explication précédente',legacy?.explanation]].filter((x,i,all)=>x[1]&&x[1]!==shown&&all.findIndex(y=>y[1]===x[1])===i);for(const [title,text] of other){const d=el('details',null,output);el('summary',title,d);renderTutorText(d,text);}for(const t of visibleHistory()){el('strong',t.q,history);renderTutorText(history,t.a,{pageAllowed:p=>p===n});}}else{el('p',row?'Analyse scientifique conservée. Aucune explication pédagogique enregistrée pour ce mode.':'Aucune explication enregistrée pour cette diapo.',output);}if(row){const d=el('details',null,output);el('summary','Détails du contrôle scientifique',d);scienceDetails(d,row);if(!checked&&corrected(row)){const x=el('details',null,d);el('summary','Explication détaillée contrôlée',x);renderTutorText(x,corrected(row));}}drawRecall(shown);}
+ function slideVisualContext(){
+  const sourcePDF=pdf,sourceHash=hash,sourcePage=n;
+  return {currentPage:sourcePage,pageAllowed:(p,id)=>p===sourcePage&&id==null,openPage:async(host,p,id)=>{
+   if(!sourcePDF||sourcePDF!==pdf||sourceHash!==hash||sourcePage!==n||p!==n||id!=null||!ready||!canvas.width||!canvas.height)throw Error('Rouvre la diapositive originale.');
+   const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;copy.setAttribute('aria-label','Diapositive originale '+p);copy.getContext('2d').drawImage(canvas,0,0);tdZoomPage(host,copy,'Diapositive originale '+p+' · PDF local');
+  }};
+ }
+ function display(){output.replaceChildren();history.replaceChildren();question.value='';current=saved.get(key())||null;const row=scientific.get(scienceKey(n)),checked=level.value==='detail'&&corrected(row),legacy=priorTeaching(),shown=activeExplanation();if(shown){el('h3',current?'Comprendre la diapo':checked?'Explication contrôlée par IA':'Explication enregistrée',output);if(!current)el('small','Explication existante · améliore-la à la demande sans réanalyser le chapitre.',output);const embedded=BioLabRecall.LEVELS.includes(level.value)?BioLabRecall.extract(shown):null;renderTutorText(output,embedded?.body||shown,slideVisualContext());el('small','État : '+(current?.state||legacy?.state||'À revoir'),output);const other=[['Contrôle scientifique précédent',checked],['Explication précédente',legacy?.explanation]].filter((x,i,all)=>x[1]&&x[1]!==shown&&all.findIndex(y=>y[1]===x[1])===i);for(const [title,text] of other){const d=el('details',null,output);el('summary',title,d);renderTutorText(d,text);}for(const t of visibleHistory()){el('strong',t.q,history);renderTutorText(history,t.a,slideVisualContext());}}else{el('p',row?'Analyse scientifique conservée. Aucune explication pédagogique enregistrée pour ce mode.':'Aucune explication enregistrée pour cette diapo.',output);}if(row){const d=el('details',null,output);el('summary','Détails du contrôle scientifique',d);scienceDetails(d,row);if(!checked&&corrected(row)){const x=el('details',null,d);el('summary','Explication détaillée contrôlée',x);renderTutorText(x,corrected(row));}}drawRecall(shown);}
 
 
 
