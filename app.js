@@ -287,6 +287,7 @@ function aiCards(root,c,existing){
 }
 
 async function aiRequest(body){
+ if(betaCapabilities.has('cm-reading-v1')&&[1,2].includes(body.visualContract)&&(['science_batch','science_page','science_review'].includes(body.action)||(body.action==='tutor'&&!body.question&&['detail','simple','global'].includes(body.level))))body={...body,cmContract:1};
  const lease=betaLease();if(aiPending)throw BioLabBeta.interrupted('Une requête Gemini est déjà en cours dans cet onglet. Attends son résultat (403).');
  aiPending++;updateLoading();try{const result=await aiRequestCore(body,lease);checkBetaLease(lease);return result}catch(e){if(!e.betaStop)e.betaStop=true;throw e}finally{aiPending--;updateLoading();void refreshBetaBudget()}
 }
@@ -479,6 +480,45 @@ function bioSceneDescription(d){
 }
 
 // Scientific visual contract v1: only bounded declarative data, never executable code.
+// CM branch contract: declarative and bounded. A consistent record is not proof of image accuracy.
+const CM_EFFECTS={detection:'détection',activation:'activation',inhibition:'inhibition',association:'association',sequence:'succession',conversion:'conversion',transport:'transport',unknown:'lien non précisé'};
+const CM_SCOPES={direct:'directe',indirect:'indirecte',unspecified:'caractère direct non précisé'};
+function cmNorm(value    ){return String(value??'').normalize('NFKC').replace(/[‐‑‒–—−]/g,'-').replace(/\s+/gu,' ').trim().toLocaleLowerCase('fr');}
+function cmReadingIssue(r    )            {
+ const str=(v    ,max       )=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\r\n]/.test(v);
+ if(!r||typeof r!=='object'||Array.isArray(r)||!['mechanism','other','unreadable'].includes(r.kind)||!['legible','partial','unreadable'].includes(r.readability)||!str(r.title,160)||!str(r.limits,600)||!Array.isArray(r.actors)||!Array.isArray(r.branches))return 'invalid_structure';
+ if(r.kind!=='mechanism')return r.actors.length||r.branches.length||(r.kind==='unreadable')!==(r.readability==='unreadable')?'nonmechanism_data':null;
+ if(r.readability==='unreadable'||r.actors.length<1||r.actors.length>28||r.branches.length>7)return 'invalid_counts';
+ const ids=new Set        (),labels=new Set        ();
+ for(const a of r.actors){
+  if(!a||!str(a.id,40)||!/^[a-zA-Z0-9_-]+$/.test(a.id)||ids.has(a.id)||!str(a.label,100)||labels.has(cmNorm(a.label))||!str(a.role,350))return 'invalid_actor';
+  ids.add(a.id);labels.add(cmNorm(a.label));
+ }
+ const titles=new Set        ();let count=0;
+ for(const branch of r.branches){
+  if(!branch||!str(branch.title,160)||titles.has(cmNorm(branch.title))||!Array.isArray(branch.links)||branch.links.length<1||branch.links.length>14)return 'invalid_branch';
+  titles.add(cmNorm(branch.title));const pairs=new Map               ();
+  for(const link of branch.links){
+   if(!link||!ids.has(link.from)||!ids.has(link.to)||link.from===link.to||!Object.hasOwn(CM_EFFECTS,link.effect)||!Object.hasOwn(CM_SCOPES,link.scope)||!str(link.detail,220)||(!['activation','inhibition'].includes(link.effect)&&link.scope!=='unspecified'))return 'invalid_link';
+   // Parallel branches can describe different conditions; never conflate competing edges within one.
+   const pair=JSON.stringify([link.from,link.to]);
+   if(pairs.has(pair))return pairs.get(pair)===link.effect?'duplicate_link':'ambiguous_link';
+   pairs.set(pair,link.effect);count++;
+  }
+ }
+ if(count>36)return 'invalid_counts';
+ return null;
+}
+function cmUnmentioned(actors      ,text       ){
+ const norm=cmNorm(text.replace(/\[\[(?:FIGURE|VISUAL):[^\n]*\]\]/g,'').replace(/[*_`]/g,''));
+ return actors.filter(a=>{
+  const label=cmNorm(a.label),pat=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  return !new RegExp('(?<![\\p{L}\\p{N}])'+pat+'(?![\\p{L}\\p{N}])','u').test(norm);
+ }).map(a=>a.id);
+}
+function cmLinkLabel(link    ){return CM_EFFECTS[link.effect                           ]+(['activation','inhibition'].includes(link.effect)?' · '+CM_SCOPES[link.scope                          ]:'');}
+
+
 function visualRecord(type,d,pageAllowed){
  const str=(s,max=240)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/[\r\n]/.test(s);
  const arr=(x,min,max,p)=>Array.isArray(x)&&x.length>=min&&x.length<=max&&x.every(p);
@@ -490,6 +530,7 @@ function visualRecord(type,d,pageAllowed){
  if(d.locator!==undefined&&!str(d.locator,160))return false;
  if(type==='FIGURE')return Number.isInteger(page)&&page>0&&pageAllowed(page,d.sourceId)&&one(d.kind,['chart','cytometry','gel','microscopy','schematic','table','other'])&&one(d.readability,['legible','partial','unreadable'])&&str(d.axes,600)&&str(d.conditions,600)&&arr(d.observations,d.readability==='unreadable'?0:1,8,x=>str(x,500))&&(d.readability!=='unreadable'||d.observations.length===0)&&str(d.interpretation,1000)&&str(d.limits,600);
  if(type!=='VISUAL'||!str(d.caption,600))return false;
+ if(d.kind==='pathways')return d.origin==='schematic'&&Number.isInteger(page)&&page>0&&d.sourceId==null&&pageAllowed(page,d.sourceId)&&cmReadingIssue({...d,kind:'mechanism'})===null&&Array.isArray(d.missing)&&d.missing.length<=d.actors.length&&new Set(d.missing).size===d.missing.length&&d.missing.every(id=>d.actors.some(a=>a.id===id));
  const qualitative=one(d.kind,['trend','gel','cytometry','mechanism','saturation_compare','cytometry_compare']);
  if(qualitative){if(d.origin!=='schematic'||!(page===null||(Number.isInteger(page)&&page>0&&pageAllowed(page,d.sourceId))))return false;}
  else if(!one(d.origin,['reported','estimated'])||!Number.isInteger(page)||page<1||!pageAllowed(page,d.sourceId))return false;
@@ -524,6 +565,10 @@ function figureFields(d){
  return [['Axes / repères',d.axes], [schematic?'Contexte du schéma':'Conditions et témoins',d.conditions], [schematic?'Éléments représentés':'Observations',d.observations], ['Interprétation',d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation],['Limites',d.limits]].filter(([title,value],i)=>!(schematic&&i<2&&na(value)));
 }
 function visualSummary(type,d){
+ if(type==='VISUAL'&&d.kind==='pathways'){
+  const byId=new Map(d.actors.map(a=>[a.id,a.label]));
+  return ['**'+d.title+' — carte qualitative · page '+d.page+'**',d.caption,...d.branches.map(b=>b.title+' :\n'+b.links.map(l=>byId.get(l.from)+' — '+cmLinkLabel(l)+' — '+byId.get(l.to)+' : '+l.detail).join('\n')),'Acteurs : '+d.actors.map(a=>a.label+' : '+a.role).join(' ; '),...(d.missing.length?['À compléter dans le texte : '+d.missing.map(id=>byId.get(id)).join(', ')]:[]),'Limites : '+d.limits].join('\n');
+ }
  if(type==='FIGURE')return '**Figure : '+d.title+' ('+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page+(d.locator?' · '+d.locator:'')+', lecture IA '+({legible:'lisible',partial:'partielle',unreadable:'illisible'}[d.readability])+')**\n'+figureFields(d).map(([title,value])=>title+' : '+(Array.isArray(value)?value.join(' ; ')||'non lisibles':value)).join('\n');
  const origin=d.origin==='schematic'?'Schéma qualitatif, aucune donnée expérimentale'+(d.sourceLabel&&d.page?' · source : '+d.sourceLabel+' · page '+d.page:''):(d.origin==='reported'?'Valeurs relevées par IA, à vérifier':'Valeurs estimées par IA, à vérifier')+' · '+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page;
  let extra='';
@@ -539,12 +584,45 @@ function visualSummary(type,d){
 }
 function scientificVisualText(value){return visualPieces(value).map(p=>p.type?visualSummary(p.type,p.data):p.text).join('\n');}
 
+function renderCMPathways(card,d){
+ el('figcaption',d.caption,card);
+ const byId=new Map(d.actors.map(a=>[a.id,a])),symbol={activation:'→',inhibition:'⊣',association:'—',unknown:'?',detection:'→',sequence:'→',conversion:'→',transport:'→'};
+ if(!d.branches.length)el('p','Aucun lien suffisamment lisible pour tracer une voie.',card);
+ for(const branch of d.branches){
+  const section=el('section',null,card);section.className='cm-branch';
+  el('h4',branch.title,section);
+  for(const link of branch.links){
+   const item=el('div',null,section);item.className='cm-edge';
+   const row=el('div',null,item);row.className='cm-edge-row';
+   el('strong',byId.get(link.from).label,row).className='cm-node';
+   const relation=el('div',null,row);relation.className='cm-relation cm-'+link.effect+' cm-'+link.scope;
+   const arrow=el('span',symbol[link.effect],relation);arrow.className='cm-arrow';arrow.setAttribute('aria-hidden','true');
+   el('span',cmLinkLabel(link),relation);
+   el('strong',byId.get(link.to).label,row).className='cm-node';
+   el('p',link.detail,item).className='cm-link-detail';
+  }
+ }
+ if(d.missing.length){
+  const warning=el('section',null,card);warning.className='cm-coverage-warning';
+  el('strong','À compléter dans l’explication',warning);
+  el('p','Ces libellés de l’inventaire IA ne sont pas retrouvés dans le texte. Vérifie leur rôle dans la source :',warning);
+  const ul=el('ul',null,warning);
+  for(const id of d.missing){const a=byId.get(id);el('li',a.label+' : '+a.role,ul);}
+ }
+ const glossary=el('details',null,card);glossary.className='cm-actor-list';
+ el('summary','Tous les acteurs identifiés ('+d.actors.length+')',glossary);
+ const dl=el('dl',null,glossary);for(const a of d.actors){el('dt',a.label,dl);el('dd',a.role,dl);}
+ el('p','Limites : '+d.limits,card);
+ el('small',(d.actors.length-d.missing.length)+' / '+d.actors.length+' libellés retrouvés dans le texte (contrôle lexical de l’inventaire IA, pas une preuve d’exhaustivité).',card);
+}
 function renderScientificVisual(parent,type,d,context){
  const card=el('figure',null,parent);card.className='scientific-visual';
  el('h3',d.title,card);
- const flag=el('small',type==='FIGURE'?'Analyse IA de la figure · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible',unreadable:'illisible'}[d.readability]):d.origin==='schematic'?'Schéma qualitatif · aucune donnée expérimentale':(d.origin==='estimated'?'Données estimées par IA':'Données relevées par IA')+' · à vérifier, page '+d.page,card);flag.className='scientific-visual-status';if(d.sourceLabel&&d.page)el('p',d.sourceLabel+' · page '+d.page+(d.locator?' · '+d.locator:''),card).className='scientific-visual-provenance';
+ const flag=el('small',type==='FIGURE'?'Analyse IA de la figure · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible',unreadable:'illisible'}[d.readability]):d.kind==='pathways'?'Lecture IA · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible'}[d.readability]):d.origin==='schematic'?'Schéma qualitatif · aucune donnée expérimentale':(d.origin==='estimated'?'Données estimées par IA':'Données relevées par IA')+' · à vérifier, page '+d.page,card);flag.className='scientific-visual-status';if(d.sourceLabel&&d.page)el('p',d.sourceLabel+' · page '+d.page+(d.locator?' · '+d.locator:''),card).className='scientific-visual-provenance';
  if(type==='FIGURE'){
   for(const [title,content] of figureFields(d)){el('h4',title,card);if(Array.isArray(content)){if(!content.length)el('p','Non lisibles.',card);else {const ul=el('ul',null,card);for(const x of content)el('li',x,ul)}}else el('p',content,card);}
+ }else if(d.kind==='pathways'){
+  renderCMPathways(card,d);
  }else if(d.kind==='mechanism'){
   el('figcaption',d.caption,card);bioSceneRender(card,d.diagram);
  }else{
