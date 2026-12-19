@@ -519,6 +519,36 @@ function cmUnmentioned(actors      ,text       ){
 function cmLinkLabel(link    ){return CM_EFFECTS[link.effect                           ]+(['activation','inhibition'].includes(link.effect)?' · '+CM_SCOPES[link.scope                          ]:'');}
 
 
+// A lexical aid, not a scientific coverage check. Never modify saved actors or edges.
+function cmAlias(a){return typeof a.frLabel==='string'&&a.frLabel.trim()&&a.frLabel.length<=100&&!/[\r\n]/.test(a.frLabel)?a.frLabel.trim():'';}
+function cmLexicalReview(actors,text){
+ const prose=String(text??'').split('\n').filter(l=>!/^\s*\[\[(?:FIGURE|VISUAL|CALC):/.test(l)).join('\n').split(/^#{1,6}\s+(?:Question de compréhension|À toi de jouer)\b/im)[0];
+ const norm=cmNorm(prose.replace(/\[\[(?:FIGURE|VISUAL|CALC):[^\n]*\]\]/g,'').replace(/[*_`]/g,''));
+ const found=value=>{
+  const label=cmNorm(value);if(!label)return false;
+  const pat=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  return new RegExp('(?<![\\p{L}\\p{N}])'+pat+'(?![\\p{L}\\p{N}])','u').test(norm);
+ };
+ return actors.map(a=>{
+  const alias=cmAlias(a);
+  if(found(a.label))return {id:a.id,status:'exact',seen:[],unseen:[]};
+  if(alias&&found(alias))return {id:a.id,status:'alias',seen:[alias],unseen:[]};
+  let pieces=a.label.split(/\s*,\s*|\s+\/\s+|\s*;\s*/u).map(x=>x.trim()).filter(Boolean);
+  if(pieces.length===1&&/^[\p{L}\p{N}_.-]+\/[\p{L}\p{N}_.-]+$/u.test(a.label))pieces=a.label.split('/');
+  const seen=pieces.length>1?pieces.filter(found):[],unseen=pieces.length>1?pieces.filter(x=>!found(x)):[];
+  return {id:a.id,status:seen.length?'group':'unmatched',seen,unseen};
+ });
+}
+function cmReviewEntries(d,review){
+ const byId=new Map(d.actors.map(a=>[a.id,a]));
+ return (review??d.missing.map(id=>({id,status:'unmatched',seen:[],unseen:[]}))).filter(r=>r.status!=='exact').map(r=>{
+  const a=byId.get(r.id);if(!a)return '';
+  if(r.status==='alias')return a.label+' : formulation française proposée par l’IA retrouvée (« '+r.seen.join(', ')+' »).';
+  if(r.status==='group')return a.label+' : éléments retrouvés séparément : '+r.seen.join(', ')+(r.unseen.length?' ; non retrouvés tels quels : '+r.unseen.join(', '):'')+'. Le groupement reste à vérifier.';
+  return a.label+' : libellé original non retrouvé tel quel ; traduction ou reformulation possible.';
+ }).filter(Boolean);
+}
+
 function visualRecord(type,d,pageAllowed){
  const str=(s,max=240)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/[\r\n]/.test(s);
  const arr=(x,min,max,p)=>Array.isArray(x)&&x.length>=min&&x.length<=max&&x.every(p);
@@ -551,7 +581,7 @@ function visualPieces(value,pageAllowed=()=>true){
   if(!/^\[\[(FIGURE|VISUAL):/.test(trimmed)){chunks.push({text:line});continue;}
   const m=trimmed.match(/^\[\[(FIGURE|VISUAL):(.*)\]\]$/);
   let d;try{if(m&&m[2].length<=12000)d=JSON.parse(m[2]);}catch{}
-  if(m&&visualRecord(m[1],d,pageAllowed)){chunks.push({type:m[1],data:d});}
+  if(m&&visualRecord(m[1],d,pageAllowed)){chunks.push({type:m[1],data:d,...(d.kind==='pathways'?{review:cmLexicalReview(d.actors,value)}:{})});}
   else chunks.push({text:'[Représentation indisponible : données non conformes ou source non identifiée.]'});
  }
  return chunks;
@@ -564,10 +594,10 @@ function figureFields(d){
  const schematic=d.kind==='schematic',na=s=>typeof s==='string'&&/^(?:non applicable|sans objet|n\/?a)[.!]?$/i.test(s.trim());
  return [['Axes / repères',d.axes], [schematic?'Contexte du schéma':'Conditions et témoins',d.conditions], [schematic?'Éléments représentés':'Observations',d.observations], ['Interprétation',d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation],['Limites',d.limits]].filter(([title,value],i)=>!(schematic&&i<2&&na(value)));
 }
-function visualSummary(type,d){
+function visualSummary(type,d,review){
  if(type==='VISUAL'&&d.kind==='pathways'){
   const byId=new Map(d.actors.map(a=>[a.id,a.label]));
-  return ['**'+d.title+' — carte qualitative · page '+d.page+'**',d.caption,...d.branches.map(b=>b.title+' :\n'+b.links.map(l=>byId.get(l.from)+' — '+cmLinkLabel(l)+' — '+byId.get(l.to)+' : '+l.detail).join('\n')),'Acteurs : '+d.actors.map(a=>a.label+' : '+a.role).join(' ; '),...(d.missing.length?['À compléter dans le texte : '+d.missing.map(id=>byId.get(id)).join(', ')]:[]),'Limites : '+d.limits].join('\n');
+  return ['**'+d.title+' — carte qualitative · page '+d.page+'**',d.caption,...d.branches.map(b=>b.title+' :\n'+b.links.map(l=>byId.get(l.from)+' — '+cmLinkLabel(l)+' — '+byId.get(l.to)+' : '+l.detail).join('\n')),'Acteurs : '+d.actors.map(a=>a.label+' : '+a.role).join(' ; '),...cmReviewEntries(d,review).map(x=>'Repérage lexical (à vérifier) : '+x),'Limites : '+d.limits].join('\n');
  }
  if(type==='FIGURE')return '**Figure : '+d.title+' ('+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page+(d.locator?' · '+d.locator:'')+', lecture IA '+({legible:'lisible',partial:'partielle',unreadable:'illisible'}[d.readability])+')**\n'+figureFields(d).map(([title,value])=>title+' : '+(Array.isArray(value)?value.join(' ; ')||'non lisibles':value)).join('\n');
  const origin=d.origin==='schematic'?'Schéma qualitatif, aucune donnée expérimentale'+(d.sourceLabel&&d.page?' · source : '+d.sourceLabel+' · page '+d.page:''):(d.origin==='reported'?'Valeurs relevées par IA, à vérifier':'Valeurs estimées par IA, à vérifier')+' · '+(d.sourceLabel?d.sourceLabel+' · ':'')+'page '+d.page;
@@ -582,47 +612,51 @@ function visualSummary(type,d){
  if(d.kind==='cytometry')extra=d.xLabel+' / '+d.yLabel+' : '+d.quadrants.map((q,i)=>['haut gauche','haut droite','bas gauche','bas droite'][i]+' : '+q).join(' ; ');
  return '**'+d.title+' — '+origin+'**\n'+d.caption+'\n'+extra;
 }
-function scientificVisualText(value){return visualPieces(value).map(p=>p.type?visualSummary(p.type,p.data):p.text).join('\n');}
+function scientificVisualText(value){return visualPieces(value).map(p=>p.type?visualSummary(p.type,p.data,p.review):p.text).join('\n');}
 
-function renderCMPathways(card,d){
+function renderCMPathways(card,d,review){
  el('figcaption',d.caption,card);
  const byId=new Map(d.actors.map(a=>[a.id,a])),symbol={activation:'→',inhibition:'⊣',association:'—',unknown:'?',detection:'→',sequence:'→',conversion:'→',transport:'→'};
+ const display=a=>cmAlias(a)||a.label;
  if(!d.branches.length)el('p','Aucun lien suffisamment lisible pour tracer une voie.',card);
+ const grid=el('div',null,card);grid.className='cm-branch-grid';
  for(const branch of d.branches){
-  const section=el('section',null,card);section.className='cm-branch';
+  const section=el('section',null,grid);section.className='cm-branch';
   el('h4',branch.title,section);
   for(const link of branch.links){
    const item=el('div',null,section);item.className='cm-edge';
    const row=el('div',null,item);row.className='cm-edge-row';
-   el('strong',byId.get(link.from).label,row).className='cm-node';
+   el('strong',display(byId.get(link.from)),row).className='cm-node';
    const relation=el('div',null,row);relation.className='cm-relation cm-'+link.effect+' cm-'+link.scope;
    const arrow=el('span',symbol[link.effect],relation);arrow.className='cm-arrow';arrow.setAttribute('aria-hidden','true');
    el('span',cmLinkLabel(link),relation);
-   el('strong',byId.get(link.to).label,row).className='cm-node';
-   el('p',link.detail,item).className='cm-link-detail';
+   el('strong',display(byId.get(link.to)),row).className='cm-node';
   }
+  const details=el('details',null,section);details.className='cm-branch-details';
+  el('summary','Détails des relations ('+branch.links.length+')',details);
+  const ul=el('ul',null,details);
+  for(const l of branch.links){const li=el('li',null,ul);el('strong',byId.get(l.from).label+' — '+cmLinkLabel(l)+' — '+byId.get(l.to).label,li);el('p',l.detail,li).className='cm-link-detail';}
  }
- if(d.missing.length){
-  const warning=el('section',null,card);warning.className='cm-coverage-warning';
-  el('strong','À compléter dans l’explication',warning);
-  el('p','Ces libellés de l’inventaire IA ne sont pas retrouvés dans le texte. Vérifie leur rôle dans la source :',warning);
-  const ul=el('ul',null,warning);
-  for(const id of d.missing){const a=byId.get(id);el('li',a.label+' : '+a.role,ul);}
+ const entries=cmReviewEntries(d,review);
+ if(entries.length){
+  const warning=el('details',null,card);warning.className='cm-coverage-warning';
+  el('summary','Repérage des termes dans l’explication',warning);
+  el('p','Un libellé différent ne signifie pas un oubli. Ce repérage lexical ne vérifie ni les rôles ni les relations ; compare à la diapo.',warning);
+  const ul=el('ul',null,warning);for(const entry of entries)el('li',entry,ul);
  }
  const glossary=el('details',null,card);glossary.className='cm-actor-list';
  el('summary','Tous les acteurs identifiés ('+d.actors.length+')',glossary);
- const dl=el('dl',null,glossary);for(const a of d.actors){el('dt',a.label,dl);el('dd',a.role,dl);}
+ const dl=el('dl',null,glossary);for(const a of d.actors){el('dt',a.label+(cmAlias(a)&&cmNorm(cmAlias(a))!==cmNorm(a.label)?' — '+cmAlias(a):''),dl);el('dd',a.role,dl);}
  el('p','Limites : '+d.limits,card);
- el('small',(d.actors.length-d.missing.length)+' / '+d.actors.length+' libellés retrouvés dans le texte (contrôle lexical de l’inventaire IA, pas une preuve d’exhaustivité).',card);
 }
-function renderScientificVisual(parent,type,d,context){
+function renderScientificVisual(parent,type,d,context,review){
  const card=el('figure',null,parent);card.className='scientific-visual';
  el('h3',d.title,card);
  const flag=el('small',type==='FIGURE'?'Analyse IA de la figure · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible',unreadable:'illisible'}[d.readability]):d.kind==='pathways'?'Lecture IA · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible'}[d.readability]):d.origin==='schematic'?'Schéma qualitatif · aucune donnée expérimentale':(d.origin==='estimated'?'Données estimées par IA':'Données relevées par IA')+' · à vérifier, page '+d.page,card);flag.className='scientific-visual-status';if(d.sourceLabel&&d.page)el('p',d.sourceLabel+' · page '+d.page+(d.locator?' · '+d.locator:''),card).className='scientific-visual-provenance';
  if(type==='FIGURE'){
   for(const [title,content] of figureFields(d)){el('h4',title,card);if(Array.isArray(content)){if(!content.length)el('p','Non lisibles.',card);else {const ul=el('ul',null,card);for(const x of content)el('li',x,ul)}}else el('p',content,card);}
  }else if(d.kind==='pathways'){
-  renderCMPathways(card,d);
+  renderCMPathways(card,d,review);
  }else if(d.kind==='mechanism'){
   el('figcaption',d.caption,card);bioSceneRender(card,d.diagram);
  }else{
@@ -680,7 +714,7 @@ function renderVisualText(parent,value,plain,context){
  if(!/\[\[(FIGURE|VISUAL):/.test(String(value))&&!String(value).split('\n').some(refused))return plain(parent,value,context);
  const box=el('div',null,parent);let text=[];const flush=()=>{if(text.some(s=>s.trim()))plain(box,text.join('\n'),context);text=[]};
  for(const p of visualPieces(value,context?.pageAllowed||(()=>true))){
-  if(p.type){flush();renderScientificVisual(box,p.type,p.data,context)}
+  if(p.type){flush();renderScientificVisual(box,p.type,p.data,context,p.review)}
   else if(refused(p.text)){
    flush();const notice=el('div',null,box);notice.className='scientific-visual-unavailable';el('strong','Schéma IA non affiché',notice);el('p','Données non conformes ou source non identifiée : aucun dessin n’a été inventé.',notice);
    el('small','L’explication est conservée. Consulte la diapositive originale pour vérifier le mécanisme.',notice);
