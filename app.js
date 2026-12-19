@@ -540,9 +540,44 @@ const CM_COMPARTMENTS={extracellular:'Extérieur',membrane:'Membrane',cytoplasm:
 function cmLocation(a){
  return Object.hasOwn(CM_COMPARTMENTS,a.compartment)&&typeof a.compartmentEvidence==='string'&&a.compartmentEvidence.trim()&&a.compartmentEvidence.length<=160&&!/[\r\n]/.test(a.compartmentEvidence)?CM_COMPARTMENTS[a.compartment]:'';
 }
-function cmFocusPrompt(title,topics){
+function cmFocusPrompt(title,topics,experimental=false){
  const names=topics.map(t=>String(t).trim()).filter(Boolean).join(' ; ').slice(0,1250);
+ if(experimental)return ('Sur la diapo « '+String(title).slice(0,160)+' », approfondis uniquement : '+names+'. Lis d’abord la figure originale. Explique les observations visibles, la comparaison et leur interprétation avec des mots simples puis au niveau L3. Distingue clairement les résultats, hypothèses, compléments utiles et limites. Ne déduis pas de causalité, de valeurs ou de significativité non montrées.').slice(0,2000);
  return ('Sur la diapo « '+String(title).slice(0,160)+' », approfondis uniquement : '+names+'. Explique avec des mots simples le rôle, la cause et la conséquence, puis le raisonnement niveau L3. Distingue ce qui est indiqué dans le cours, les compléments utiles et les incertitudes. Si j’ai choisi un détail, explique son intérêt pour le mécanisme sans affirmer qu’il est exigé ou non au partiel.').slice(0,2000);
+}
+// Only our exact generated prompt (including its suffix) is summarized, not a user's free question.
+function cmFocusedRequest(q){
+ const m=String(q??'').match(/^Sur la diapo « ([^\n]+?) », approfondis uniquement : (.+?)\. (Explique avec des mots simples|Lis d’abord la figure originale)/);
+ if(!m)return null;
+ const topics=m[2].split(' ; '),experimental=m[3]==='Lis d’abord la figure originale';
+ if(cmFocusPrompt(m[1],topics,experimental)!==q)return null;
+ return {title:m[1],topics,experimental};
+}
+function cmExperimentFocusTitle(d){return d.title.slice(0,95)+' — '+d.locator.slice(0,60);}
+function cmFocusedSource(value,focus,context){
+ const found=visualPieces(value,context?.pageAllowed||(()=>true)).filter(p=>p.type&&(p.data.title===focus.title||(p.type==='FIGURE'&&p.data.experiment&&cmExperimentFocusTitle(p.data)===focus.title)));
+ if(found.length!==1)return null;
+ const p=found[0],d=p.data;
+ if(p.type==='FIGURE'&&focus.experimental&&d.experiment)return p;
+ if(p.type==='VISUAL'&&d.kind==='pathways'&&!focus.experimental){
+  const byId=new Map(d.actors.map(a=>[a.id,a.label]));
+  const branches=d.branches.filter(b=>focus.topics.some(t=>t===b.title||b.links.some(l=>[byId.get(l.from),byId.get(l.to),byId.get(l.from)+' — '+cmLinkLabel(l)+' — '+byId.get(l.to)].includes(t))));
+  // Reuse only source map(s) actually selected. Never fabricate missing relationships.
+  if(branches.length){const ids=new Set(branches.flatMap(b=>b.links.flatMap(l=>[l.from,l.to])));return {...p,data:{...d,branches,actors:d.actors.filter(a=>ids.has(a.id)),missing:d.missing.filter(id=>ids.has(id))},review:p.review?.filter(r=>ids.has(r.id))};}
+  return p;
+ }
+ if(p.type==='FIGURE'&&!focus.experimental)return p;
+ return null;
+}
+function renderCMHistory(parent,t,original,context){
+ const focus=cmFocusedRequest(t.q);
+ if(!focus){el('strong',t.q,parent);renderTutorText(parent,t.a,context);return;}
+ const title='Approfondissement : '+focus.topics.join(' · ');
+ el('strong',title,parent);
+ const sent=el('details',null,parent);sent.className='cm-sent-question';el('summary','Voir la question envoyée',sent);el('p',t.q,sent);
+ renderTutorText(parent,t.a,context);
+ const src=cmFocusedSource(original,focus,context);
+ if(src){const details=el('details',null,parent);details.className='cm-sent-question';el('summary','Revoir la figure ou carte de l’explication actuelle',details);renderScientificVisual(details,src.type,src.data,context,src.review);}
 }
 function cmAction(parent,label,fn){
  const b=el('button',label,parent);b.type='button';b.className='cm-action';b.addEventListener('click',fn);return b;
@@ -575,6 +610,12 @@ function cmReviewEntries(d,review){
  }).filter(Boolean);
 }
 
+function cmExperimentValid(d){
+ const str=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\r\n]/.test(v);
+ const e=d?.experiment;
+ return !!e&&typeof e==='object'&&!Array.isArray(e)&&['chart','gel','cytometry','microscopy','table','other'].includes(d.kind)&&str(d.locator,160)&&str(e.format,120)&&Array.isArray(e.items)&&e.items.length<=12&&(d.readability!=='unreadable'||e.items.length===0)&&e.items.every(i=>i&&str(i.label,180)&&str(i.meaning,260)&&str(i.observation,400))&&new Set(e.items.map(i=>i.label.normalize('NFKC').trim().toLowerCase())).size===e.items.length;
+}
+
 function visualRecord(type,d,pageAllowed){
  const str=(s,max=240)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/[\r\n]/.test(s);
  const arr=(x,min,max,p)=>Array.isArray(x)&&x.length>=min&&x.length<=max&&x.every(p);
@@ -584,7 +625,7 @@ function visualRecord(type,d,pageAllowed){
  if(d.sourceId!==undefined&&d.sourceId!==null&&(typeof d.sourceId!=='string'||!/^(td|official|cm[1-9]\d{0,2})$/.test(d.sourceId)||!Number.isInteger(page)||page<1))return false;
  if(d.sourceLabel!==undefined&&!str(d.sourceLabel,300))return false;
  if(d.locator!==undefined&&!str(d.locator,160))return false;
- if(type==='FIGURE')return Number.isInteger(page)&&page>0&&pageAllowed(page,d.sourceId)&&one(d.kind,['chart','cytometry','gel','microscopy','schematic','table','other'])&&one(d.readability,['legible','partial','unreadable'])&&str(d.axes,600)&&str(d.conditions,600)&&arr(d.observations,d.readability==='unreadable'?0:1,8,x=>str(x,500))&&(d.readability!=='unreadable'||d.observations.length===0)&&str(d.interpretation,1000)&&str(d.limits,600);
+ if(type==='FIGURE')return Number.isInteger(page)&&page>0&&pageAllowed(page,d.sourceId)&&one(d.kind,['chart','cytometry','gel','microscopy','schematic','table','other'])&&one(d.readability,['legible','partial','unreadable'])&&str(d.axes,600)&&str(d.conditions,600)&&arr(d.observations,d.readability==='unreadable'?0:1,8,x=>str(x,500))&&(d.readability!=='unreadable'||d.observations.length===0)&&str(d.interpretation,1000)&&str(d.limits,600)&&(d.experiment===undefined||cmExperimentValid(d));
  if(type!=='VISUAL'||!str(d.caption,600))return false;
  if(d.kind==='pathways')return d.origin==='schematic'&&Number.isInteger(page)&&page>0&&d.sourceId==null&&pageAllowed(page,d.sourceId)&&cmReadingIssue({...d,kind:'mechanism'})===null&&Array.isArray(d.missing)&&d.missing.length<=d.actors.length&&new Set(d.missing).size===d.missing.length&&d.missing.every(id=>d.actors.some(a=>a.id===id));
  const qualitative=one(d.kind,['trend','gel','cytometry','mechanism','saturation_compare','cytometry_compare']);
@@ -618,7 +659,7 @@ function visualCanonical(value,pageAllowed){
 // Omit only explicit "not applicable" placeholders on conceptual schematics.
 function figureFields(d){
  const schematic=d.kind==='schematic',na=s=>typeof s==='string'&&/^(?:non applicable|sans objet|n\/?a)[.!]?$/i.test(s.trim());
- return [['Axes / repères',d.axes], [schematic?'Contexte du schéma':'Conditions et témoins',d.conditions], [schematic?'Éléments représentés':'Observations',d.observations], ['Interprétation',d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation],['Limites',d.limits]].filter(([title,value],i)=>!(schematic&&i<2&&na(value)));
+ return [...(d.experiment?[['Type de figure',d.experiment.format]]:[]),['Axes / repères',d.axes], [schematic?'Contexte du schéma':'Conditions et témoins',d.conditions], [schematic?'Éléments représentés':'Observations',d.observations], ['Interprétation',d.readability==='unreadable'?'Figure illisible : aucune interprétation fiable.':d.interpretation],['Limites',d.limits],...(d.experiment&&d.experiment.items.length?[['Légende et éléments identifiés',d.experiment.items.map(i=>i.label+' : '+i.meaning+' — Observation : '+i.observation)]]:[])].filter(([title,value],i)=>!(schematic&&i<2&&na(value)));
 }
 function visualSummary(type,d,review){
  if(type==='VISUAL'&&d.kind==='pathways'){
@@ -878,11 +919,70 @@ function renderCMPathways(card,d,review,context){
  const dl=el('dl',null,glossary);for(const a of d.actors){el('dt',a.label+(cmNorm(display(a))!==cmNorm(a.label)?' — '+display(a):''),dl);const dd=el('dd',a.role,dl);if(cmLocation(a))el('small','Localisation IA : '+cmLocation(a)+' — '+a.compartmentEvidence,dd);if(focus)cmAction(dd,'Approfondir',()=>context.focusTopic(d.title,[a.label]));}
  el('p','Limites : '+d.limits,card);
 }
+const CM_EXPERIMENT_LABELS={chart:'Graphique',gel:'Gel / blot',cytometry:'Cytométrie',microscopy:'Microscopie / colonies',table:'Tableau',other:'Résultats expérimentaux'};
+function renderCMExperiment(card,d,context){
+ el('p',CM_EXPERIMENT_LABELS[d.kind]+' · '+d.experiment.format+(d.locator?' · '+d.locator:''),card).className='cm-experiment-format';
+ el('small','Lecture IA de la figure originale, non validée indépendamment. Aucun résultat n’est redessiné.',card);
+ if(d.readability==='unreadable'){el('p','Figure illisible : aucune interprétation fiable.',card);el('p','Limites : '+d.limits,card);return;}
+ const focus=!!context?.focusTopic;
+ const groups=[
+  {label:'Axes et repères',value:d.axes},
+  {label:'Conditions et témoins',value:d.conditions},
+  {label:'Observations visibles',value:d.observations},
+  ...d.experiment.items.map(i=>({label:i.label,value:i.meaning,observation:i.observation})),
+  {label:'Interprétation',value:d.interpretation},
+  {label:'Limites',value:d.limits}
+ ];
+ // Unique, stable keys even when a legend entry happens to have the same title as a section.
+ const topics=groups.map(g=>({...g,topic:g.observation!==undefined?'Élément de légende : '+g.label:g.label}));
+ const prefs=focus?context.loadFocus?.(d):'all';
+ const chosen=new Set(Array.isArray(prefs)?prefs.filter(x=>topics.some(g=>g.topic===x)):[]);
+ let all=prefs==='all'||!focus;
+ const controls=[],sections=[];let ask,summary;
+ const refresh=()=>{
+  for(const {g,b} of controls)b.setAttribute('aria-pressed',String(chosen.has(g.topic)));
+  for(const {g,section} of sections)section.hidden=!all&&!chosen.has(g.topic);
+  if(ask)ask.disabled=!chosen.size;
+  if(summary)summary.textContent=all?'Lecture complète affichée':chosen.size?chosen.size+' aspect(s) sélectionné(s)':'Choisis ce que tu veux explorer.';
+  if(focus)context.saveFocus?.(d,all?'all':[...chosen]);
+ };
+ // Central interpretation kept separate from observed data and available without selecting anything.
+ const takeaway=el('div',null,card);takeaway.className='cm-experiment-takeaway';
+ el('h4','Observation principale',takeaway);el('p',d.observations[0],takeaway);
+ el('h4','Ce que la figure suggère',takeaway);el('p',d.interpretation,takeaway);
+ if(focus){
+  const toolbar=el('div',null,card);toolbar.className='cm-focus';
+  el('h4','Qu’as-tu envie d’approfondir ?',toolbar);
+  const chips=el('div',null,toolbar);chips.className='cm-focus-chips';
+  for(const g of topics){const b=cmAction(chips,g.label,()=>{all=false;chosen.has(g.topic)?chosen.delete(g.topic):chosen.add(g.topic);refresh();});controls.push({g,b});}
+  const actions=el('div',null,toolbar);actions.className='cm-focus-actions';
+  cmAction(actions,'Lecture complète',()=>{all=true;refresh();});
+  cmAction(actions,'Revenir au choix',()=>{all=false;chosen.clear();refresh();});
+  ask=cmAction(actions,'Approfondir ma sélection',()=>context.focusTopic(cmExperimentFocusTitle(d),[...chosen],true));
+  summary=el('small',null,toolbar);summary.setAttribute('aria-live','polite');
+ }
+ const grid=el('div',null,card);grid.className='cm-experiment-grid';
+ for(const g of topics){
+  const section=el('section',null,grid);section.className='cm-experiment-section';sections.push({g,section});
+  el('h4',g.label,section);
+  if(Array.isArray(g.value)){const ul=el('ul',null,section);for(const v of g.value)el('li',v,ul);}
+  else el('p',g.value,section);
+  if(g.observation!==undefined){el('strong','Observation sur la figure',section);el('p',g.observation,section);}
+  if(focus)cmAction(section,'Approfondir cet aspect',()=>context.focusTopic(cmExperimentFocusTitle(d),[g.topic],true));
+ }
+ refresh();
+ // Limitations never hidden by the choice of focus.
+ if(focus)el('small','Limites de la lecture : '+d.limits,card).className='cm-experiment-limit';
+}
+
 function renderScientificVisual(parent,type,d,context,review){
  const card=el('figure',null,parent);card.className='scientific-visual';
  el('h3',d.title,card);
  const flag=el('small',type==='FIGURE'?'Analyse IA de la figure · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible',unreadable:'illisible'}[d.readability]):d.kind==='pathways'?'Lecture IA · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible'}[d.readability]):d.origin==='schematic'?'Schéma qualitatif · aucune donnée expérimentale':(d.origin==='estimated'?'Données estimées par IA':'Données relevées par IA')+' · à vérifier, page '+d.page,card);flag.className='scientific-visual-status';if(d.sourceLabel&&d.page)el('p',d.sourceLabel+' · page '+d.page+(d.locator?' · '+d.locator:''),card).className='scientific-visual-provenance';
- if(type==='FIGURE'){
+ if(type==='FIGURE'&&d.experiment){
+  appendVisualOriginal(card,d,context);
+  renderCMExperiment(card,d,context);
+ }else if(type==='FIGURE'){
   for(const [title,content] of figureFields(d)){
    const host=context?.focusTopic?el('details',null,card):card;
    if(context?.focusTopic){host.className='cm-figure-topic';el('summary',title,host);host.open=title==='Interprétation'||d.readability==='unreadable';}
@@ -937,7 +1037,7 @@ function renderScientificVisual(parent,type,d,context,review){
   const detail=el('details',null,card);el('summary','Données et légende textuelles',detail);el('p',visualSummary(type,d).split('\n').slice(2).join('\n'),detail).style.whiteSpace='pre-wrap';
  }
  if(context?.focusTopic&&type==='VISUAL'&&d.kind!=='pathways')cmAction(card,'Approfondir cette représentation',()=>context.focusTopic(d.title,['Interprétation et points essentiels']));
- appendVisualOriginal(card,d,context);
+ if(!(type==='FIGURE'&&d.experiment))appendVisualOriginal(card,d,context);
  return card;
 }
 function appendVisualOriginal(card,d,context){
@@ -953,7 +1053,7 @@ function renderVisualText(parent,value,plain,context){
   if(p.type){flush();renderScientificVisual(box,p.type,p.data,context,p.review)}
   else if(refused(p.text)){
    flush();const notice=el('div',null,box);notice.className='scientific-visual-unavailable';el('strong','Schéma IA non affiché',notice);el('p','Données non conformes ou source non identifiée : aucun dessin n’a été inventé.',notice);
-   el('small','L’explication est conservée. Consulte la diapositive originale pour vérifier le mécanisme.',notice);
+   el('small','L’explication est conservée. Consulte la diapositive originale pour vérifier la figure ou le mécanisme.',notice);
    if(context?.currentPage)appendVisualOriginal(notice,{page:context.currentPage},context);
   }else text.push(p.text)
  }flush();return box;
@@ -1283,14 +1383,14 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
  function slideVisualContext(withFocus=false){
   const sourcePDF=pdf,sourceHash=hash,sourcePage=n,sourceLevel=withFocus?level.value:null,sourceOwner=withFocus?user?.id:null;
   const same=()=>sourcePDF===pdf&&sourceHash===hash&&sourcePage===n&&sourceLevel===level.value&&sourceOwner===user?.id;
-  const focusKey=d=>'cm-focus:'+c.id+':'+sourceHash+':'+sourcePage+':'+sourceLevel+':'+d.title;
+  const focusKey=d=>'cm-focus:'+c.id+':'+sourceHash+':'+sourcePage+':'+sourceLevel+':'+d.title+(d.experiment?':'+d.locator:'');
   const focus=withFocus?{
    networkWidth:Math.max(250,Math.min(850,(output.clientWidth||window.innerWidth)-65)),
    loadFocus:d=>same()?localRead(focusKey(d),null):null,
    saveFocus:(d,value)=>{if(same())try{localWrite(focusKey(d),value)}catch{}},
-   focusTopic:(title,topics)=>{
+   focusTopic:(title,topics,experimental=false)=>{
     if(!same()||!ready||busy)return;
-    const prompt=cmFocusPrompt(title,topics);
+    const prompt=cmFocusPrompt(title,topics,experimental);
     if(question.value.trim()&&question.value.trim()!==prompt&&!confirm('Remplacer ta question en cours par cette demande ciblée ?'))return;
     question.value=prompt;question.scrollIntoView?.({block:'center',behavior:'auto'});question.focus?.({preventScroll:true});
    }
@@ -1300,7 +1400,7 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
    const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;copy.setAttribute('aria-label','Diapositive originale '+p);copy.getContext('2d').drawImage(canvas,0,0);tdZoomPage(host,copy,'Diapositive originale '+p+' · PDF local');
   }};
  }
- function display(){output.replaceChildren();history.replaceChildren();question.value='';current=saved.get(key())||null;const row=scientific.get(scienceKey(n)),checked=level.value==='detail'&&corrected(row),legacy=priorTeaching(),shown=activeExplanation();if(shown){el('h3',current?'Comprendre la diapo':checked?'Explication contrôlée par IA':'Explication enregistrée',output);if(!current)el('small','Explication existante · améliore-la à la demande sans réanalyser le chapitre.',output);const embedded=BioLabRecall.LEVELS.includes(level.value)?BioLabRecall.extract(shown):null;const focusReading=el('div',null,output);focusReading.className='cm-reading-switch';const article=el('div',null,output);const modeKey='cm-reading:'+c.id+':'+hash+':'+n+':'+level.value;let essential=localRead(modeKey,false)===true;const update=()=>{article.classList.toggle('cm-essential-view',essential);short.setAttribute('aria-pressed',String(essential));complete.setAttribute('aria-pressed',String(!essential));};const short=cmAction(focusReading,'L’essentiel',()=>{essential=true;update();try{localWrite(modeKey,true)}catch{}}),complete=cmAction(focusReading,'Explication complète',()=>{essential=false;update();try{localWrite(modeKey,false)}catch{}});renderTutorText(article,embedded?.body||shown,slideVisualContext(true));update();el('small','État : '+(current?.state||legacy?.state||'À revoir'),output);const other=[['Contrôle scientifique précédent',checked],['Explication précédente',legacy?.explanation]].filter((x,i,all)=>x[1]&&x[1]!==shown&&all.findIndex(y=>y[1]===x[1])===i);for(const [title,text] of other){const d=el('details',null,output);el('summary',title,d);renderTutorText(d,text);}for(const t of visibleHistory()){el('strong',t.q,history);renderTutorText(history,t.a,slideVisualContext());}}else{el('p',row?'Analyse scientifique conservée. Aucune explication pédagogique enregistrée pour ce mode.':'Aucune explication enregistrée pour cette diapo.',output);}if(row){const d=el('details',null,output);el('summary','Détails du contrôle scientifique',d);scienceDetails(d,row);if(!checked&&corrected(row)){const x=el('details',null,d);el('summary','Explication détaillée contrôlée',x);renderTutorText(x,corrected(row));}}drawRecall(shown);}
+ function display(){output.replaceChildren();history.replaceChildren();question.value='';current=saved.get(key())||null;const row=scientific.get(scienceKey(n)),checked=level.value==='detail'&&corrected(row),legacy=priorTeaching(),shown=activeExplanation();if(shown){el('h3',current?'Comprendre la diapo':checked?'Explication contrôlée par IA':'Explication enregistrée',output);if(!current)el('small','Explication existante · améliore-la à la demande sans réanalyser le chapitre.',output);const embedded=BioLabRecall.LEVELS.includes(level.value)?BioLabRecall.extract(shown):null;const focusReading=el('div',null,output);focusReading.className='cm-reading-switch';const article=el('div',null,output);const modeKey='cm-reading:'+c.id+':'+hash+':'+n+':'+level.value;let essential=localRead(modeKey,false)===true;const update=()=>{article.classList.toggle('cm-essential-view',essential);short.setAttribute('aria-pressed',String(essential));complete.setAttribute('aria-pressed',String(!essential));};const short=cmAction(focusReading,'L’essentiel',()=>{essential=true;update();try{localWrite(modeKey,true)}catch{}}),complete=cmAction(focusReading,'Explication complète',()=>{essential=false;update();try{localWrite(modeKey,false)}catch{}});renderTutorText(article,embedded?.body||shown,slideVisualContext(true));update();el('small','État : '+(current?.state||legacy?.state||'À revoir'),output);const other=[['Contrôle scientifique précédent',checked],['Explication précédente',legacy?.explanation]].filter((x,i,all)=>x[1]&&x[1]!==shown&&all.findIndex(y=>y[1]===x[1])===i);for(const [title,text] of other){const d=el('details',null,output);el('summary',title,d);renderTutorText(d,text);}for(const t of visibleHistory()){renderCMHistory(history,t,shown,slideVisualContext());}}else{el('p',row?'Analyse scientifique conservée. Aucune explication pédagogique enregistrée pour ce mode.':'Aucune explication enregistrée pour cette diapo.',output);}if(row){const d=el('details',null,output);el('summary','Détails du contrôle scientifique',d);scienceDetails(d,row);if(!checked&&corrected(row)){const x=el('details',null,d);el('summary','Explication détaillée contrôlée',x);renderTutorText(x,corrected(row));}}drawRecall(shown);}
 
 
 
