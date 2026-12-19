@@ -1,7 +1,7 @@
 /* Beta 7.0 — only auth and membership reach production. Course data never does. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.BioLabBeta=api})(typeof globalThis!=='undefined'?globalThis:this,function(){
  'use strict';
- const BUILD='7.0-beta1', CLIENT_BUILD='7.0-beta6.3-dev', PREFIX='blbeta7:', DATABASE='blbeta7-course-data', LIMIT=12;
+ const BUILD='7.0-beta1', CLIENT_BUILD='7.0-beta6.4-dev', PREFIX='blbeta7:', DATABASE='blbeta7-course-data', LIMIT=12;
  const TABLES=new Set(['academic_years','semesters','subjects','chapters','course_groups','course_group_links','course_cm_links','notes','flashcards','question_bank','exam_answers','library_visibility','documents','workshops','account_sync']);
  const clone=x=>structuredClone(x);
  const error=message=>({data:null,error:new Error(message)});

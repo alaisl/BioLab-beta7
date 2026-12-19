@@ -516,7 +516,7 @@ function cmUnmentioned(actors      ,text       ){
   return !new RegExp('(?<![\\p{L}\\p{N}])'+pat+'(?![\\p{L}\\p{N}])','u').test(norm);
  }).map(a=>a.id);
 }
-function cmLinkLabel(link    ){return CM_EFFECTS[link.effect                           ]+(['activation','inhibition'].includes(link.effect)?' · '+CM_SCOPES[link.scope                          ]:'');}
+function cmLinkLabel(link    ){return CM_EFFECTS[link.effect                           ]+(['activation','inhibition'].includes(link.effect)?' · '+(link.scope==='direct'?'directe selon l’IA, non confirmée':CM_SCOPES[link.scope]):'');}
 
 
 // A lexical aid, not a scientific coverage check. Never modify saved actors or edges.
@@ -614,6 +614,152 @@ function visualSummary(type,d,review){
 }
 function scientificVisualText(value){return visualPieces(value).map(p=>p.type?visualSummary(p.type,p.data,p.review):p.text).join('\n');}
 
+// Lay out original edges without merging aliases, inferring links or assuming spatial compartments.
+// Every connected component is placed independently. Cycles use the complete textual fallback.
+const CM_NET_STYLE={
+ detection:{color:'#2476a7',dash:'2 4',end:'arrow',label:'Détection'},
+ activation:{color:'#16734d',dash:'6 4',end:'arrow',label:'Activation (caractère direct non vérifié)'},
+ inhibition:{color:'#b33b50',dash:'6 4',end:'bar',label:'Inhibition (caractère direct non vérifié)'},
+ association:{color:'#64748b',dash:'',end:'none',label:'Association (sans sens causal)'},
+ sequence:{color:'#536777',dash:'',end:'arrow',label:'Succession'},
+ conversion:{color:'#8a4ab1',dash:'',end:'arrow',label:'Conversion'},
+ transport:{color:'#9b6415',dash:'8 3 2 3',end:'arrow',label:'Transport (voir le sens dans le détail)'},
+ unknown:{color:'#64748b',dash:'2 5',end:'none',label:'Lien non précisé'}
+};
+function cmNetworkPlan(branch,actors,compact=false){
+ const byId=new Map(actors.map(a=>[a.id,a])),ids=[...new Set(branch.links.flatMap(l=>[l.from,l.to]))];
+ if(!ids.length||ids.some(id=>!byId.has(id)))return null;
+ const adjacency=new Map(ids.map(id=>[id,[]]));
+ for(const l of branch.links){adjacency.get(l.from).push(l.to);adjacency.get(l.to).push(l.from);}
+ const visited=new Set(),parts=[];
+ for(const id of ids){
+  if(visited.has(id))continue;
+  const group=[],q=[id];visited.add(id);
+  while(q.length){const next=q.shift();group.push(next);for(const n of adjacency.get(next))if(!visited.has(n)){visited.add(n);q.push(n);}}
+  const member=new Set(group),links=branch.links.map((link,index)=>({link,index})).filter(({link})=>member.has(link.from));
+  const indegree=new Map(group.map(id=>[id,0])),rank=new Map(group.map(id=>[id,0]));
+  const outgoing=new Map(group.map(id=>[id,[]])),incoming=new Map(group.map(id=>[id,[]]));
+  for(const entry of links){const l=entry.link;indegree.set(l.to,indegree.get(l.to)+1);outgoing.get(l.from).push(entry);incoming.get(l.to).push(entry);}
+  const ready=group.filter(id=>!indegree.get(id));let count=0;
+  while(ready.length){const id=ready.shift();count++;for(const {link:l} of outgoing.get(id)){rank.set(l.to,Math.max(rank.get(l.to),rank.get(id)+1));indegree.set(l.to,indegree.get(l.to)-1);if(!indegree.get(l.to))ready.push(l.to);}}
+  if(count!==group.length){parts.push({cycle:true,ids:group,edges:links});continue;}
+  const rows=[];for(const id of group)(rows[rank.get(id)]??=[]).push(id);
+  // Stable barycentric ordering: only geometry changes, never the input relations.
+  const positions=new Map();const update=()=>rows.forEach(row=>row.forEach((id,i)=>positions.set(id,i)));
+  update();
+  for(let pass=0;pass<2;pass++){
+   for(let r=1;r<rows.length;r++){
+    const weight=id=>{const p=incoming.get(id).map(({link})=>positions.get(link.from));return p.length?p.reduce((a,b)=>a+b,0)/p.length:positions.get(id)};
+    rows[r].sort((a,b)=>weight(a)-weight(b)||positions.get(a)-positions.get(b));update();
+   }
+   for(let r=rows.length-2;r>=0;r--){
+    const weight=id=>{const p=outgoing.get(id).map(({link})=>positions.get(link.to));return p.length?p.reduce((a,b)=>a+b,0)/p.length:positions.get(id)};
+    rows[r].sort((a,b)=>weight(a)-weight(b)||positions.get(a)-positions.get(b));update();
+   }
+  }
+  const pad=12,gap=compact?16:28,w=compact?116:154,rowGap=compact?55:60;
+  const long=links.filter(({link:l})=>rank.get(l.to)-rank.get(l.from)>1);
+  const baseWidth=2*pad+Math.max(...rows.map(row=>row.length*w+(row.length-1)*gap));
+  const W=baseWidth+long.length*15;
+  const nodeHeight=id=>{
+    const a=byId.get(id),label=cmAlias(a)||a.label;
+    // Conservative wrap allowance for long source labels, even unbroken strings.
+    const chars=compact?10:14;return Math.max(50,Math.ceil([...label].length/chars)*21+18);
+  };
+  const nodes=new Map();let y=pad;
+  for(const row of rows){
+   const h=Math.max(...row.map(nodeHeight)),rowW=row.length*w+(row.length-1)*gap;
+   row.forEach((id,i)=>nodes.set(id,{id,x:(baseWidth-rowW)/2+i*(w+gap),y,w,h}));
+   y+=h+rowGap;
+  }
+  const H=y-rowGap+pad;
+  const port=(box,entries,entry)=>box.x+box.w*((entries.indexOf(entry)+1)/(entries.length+1));
+  const edges=links.map(entry=>{
+   const l=entry.link,a=nodes.get(l.from),b=nodes.get(l.to),x1=port(a,outgoing.get(l.from),entry),x2=port(b,incoming.get(l.to),entry),y1=a.y+a.h,y2=b.y-(CM_NET_STYLE[l.effect].end==='none'?0:5),mid=(y1+y2)/2;
+   let d;
+   if(rank.get(l.to)-rank.get(l.from)>1){
+    const lane=baseWidth-4+15*(long.indexOf(entry)+1);
+    // Skip edges stay outside the occupied rows, using only the gap above/below each endpoint.
+    d='M '+x1+' '+y1+' L '+x1+' '+(y1+16)+' L '+lane+' '+(y1+16)+' L '+lane+' '+(y2-16)+' L '+x2+' '+(y2-16)+' L '+x2+' '+y2;
+   }else d='M '+x1+' '+y1+' C '+x1+' '+mid+' '+x2+' '+mid+' '+x2+' '+y2;
+   return {...entry,d};
+  });
+  parts.push({cycle:false,nodes:[...nodes.values()],edges,W,H});
+ }
+ return parts;
+}
+let cmNetSerial=0;
+function renderCMNetwork(parent,branch,byId){
+ const actors=[...byId.values()];
+ const compact=typeof window!=='undefined'&&window.innerWidth<520;
+ const plans=cmNetworkPlan(branch,actors,compact);
+ if(!plans)return false;
+ const handle=el('div',null,parent);handle.className='cm-network';
+ const nodesById=new Map(),edges=[];
+ const info=el('div',null,handle);info.className='cm-network-info';info.setAttribute('aria-live','polite');info.setAttribute('aria-atomic','true');
+ el('p','Touche un acteur pour afficher son rôle et ses relations.',info);
+ let selected=null;
+ const choose=id=>{
+  selected=selected===id?null:id;
+  for(const [key,btn] of nodesById){btn.setAttribute('aria-pressed',String(key===selected));btn.classList.toggle('cm-selected',key===selected);}
+  for(const {path,link} of edges)path.classList.toggle('cm-dimmed',!!selected&&link.from!==selected&&link.to!==selected);
+  info.replaceChildren();
+  if(!selected){el('p','Touche un acteur pour afficher son rôle et ses relations.',info);return;}
+  const actor=byId.get(selected),alias=cmAlias(actor);
+  el('strong',(alias||actor.label)+(alias&&cmNorm(alias)!==cmNorm(actor.label)?' · '+actor.label:''),info);
+  el('p',actor.role,info);
+  const ul=el('ul',null,info);
+  for(const l of branch.links.filter(l=>l.from===selected||l.to===selected)){
+   const a=byId.get(l.from),b=byId.get(l.to);
+   el('li',(cmAlias(a)||a.label)+' — '+cmLinkLabel(l)+' — '+(cmAlias(b)||b.label)+' : '+l.detail,ul);
+  }
+  const reset=el('button','Fermer le détail',info);reset.type='button';reset.className='cm-graph-close';
+  reset.addEventListener('click',()=>{const prev=selected;choose(prev);nodesById.get(prev)?.focus();});
+ };
+ for(const part of plans){
+  if(part.cycle){
+   const note=el('p','Boucle ou relations réciproques : voir la liste des relations ci-dessous pour conserver toutes les flèches sans ambiguïté.',handle);note.className='cm-network-note';continue;
+  }
+  const scroll=el('div',null,handle);scroll.className='cm-network-scroll';scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Réseau de relations : '+branch.title);scroll.tabIndex=0;
+  if(compact&&part.W>250)el('small','Fais défiler le réseau horizontalement si nécessaire.',handle).className='cm-network-note';
+  const canvas=el('div',null,scroll);canvas.className='cm-network-canvas';canvas.style.width=part.W+'px';canvas.style.height=part.H+'px';
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+part.W+' '+part.H);svg.setAttribute('aria-hidden','true');svg.classList.add('cm-network-lines');canvas.append(svg);
+  const S=(tag,attrs,p)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));p.append(n);return n};
+  const defs=S('defs',{},svg),prefix='cmn'+(++cmNetSerial)+'-';
+  for(const effect of new Set(part.edges.map(e=>e.link.effect))){
+   const style=CM_NET_STYLE[effect];if(style.end==='none')continue;
+   const marker=S('marker',{id:prefix+effect,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'},defs);
+   if(style.end==='bar')S('path',{d:'M 8 0 L 8 10',stroke:style.color,'stroke-width':2,fill:'none'},marker);
+   else S('path',{d:'M 0 0 L 10 5 L 0 10 Z',fill:style.color},marker);
+  }
+  for(const e of part.edges){
+   const s=CM_NET_STYLE[e.link.effect];
+   // Dashed regulatory links do not certify molecular directness, even if AI claimed it.
+   const path=S('path',{d:e.d,stroke:s.color,'stroke-width':2.2,'stroke-dasharray':s.dash,fill:'none',...(s.end==='none'?{}:{'marker-end':'url(#'+prefix+e.link.effect+')'}),'data-edge-index':e.index},svg);
+   path.classList.add('cm-network-edge');edges.push({path,link:e.link});
+   const title=S('title',{},path);title.textContent=cmLinkLabel(e.link)+' : '+e.link.detail;
+  }
+  for(const n of part.nodes){
+   const actor=byId.get(n.id),name=cmAlias(actor)||actor.label;
+   const btn=el('button',name,canvas);btn.type='button';btn.className='cm-graph-node';
+   btn.style.left=n.x+'px';btn.style.top=n.y+'px';btn.style.width=n.w+'px';btn.style.height=n.h+'px';
+   btn.setAttribute('aria-label',name+' : afficher le rôle');btn.setAttribute('aria-pressed','false');btn.setAttribute('data-actor-id',actor.id);
+   btn.addEventListener('click',()=>{choose(actor.id);if(selected)info.scrollIntoView?.({block:'nearest',behavior:'auto'});});nodesById.set(actor.id,btn);
+  }
+ }
+ // Place details after the graph so it remains close to the biological pathway.
+ handle.append(info);
+ if(!nodesById.size){info.hidden=true;return true;}
+ const legend=el('div',null,handle);legend.className='cm-network-legend';
+ for(const effect of new Set(branch.links.map(l=>l.effect))){
+  const s=CM_NET_STYLE[effect],item=el('span',null,legend);
+  const sample=el('span',s.end==='bar'?'⊣':s.end==='arrow'?'→':'—',item);sample.className='cm-net-sample';sample.style.color=s.color;sample.style.borderBottom=s.dash?'2px dashed currentColor':'2px solid currentColor';sample.setAttribute('aria-hidden','true');
+  el('span',s.label,item);
+ }
+ el('small','Les croisements ne sont pas des jonctions. La position des blocs n’indique ni compartiment cellulaire ni chronologie démontrée.',handle).className='cm-network-note';
+ return true;
+}
+
 function renderCMPathways(card,d,review){
  el('figcaption',d.caption,card);
  const byId=new Map(d.actors.map(a=>[a.id,a])),symbol={activation:'→',inhibition:'⊣',association:'—',unknown:'?',detection:'→',sequence:'→',conversion:'→',transport:'→'};
@@ -623,11 +769,20 @@ function renderCMPathways(card,d,review){
  for(const branch of d.branches){
   const section=el('section',null,grid);section.className='cm-branch';
   el('h4',branch.title,section);
+  // Older saved records use the same validated, immutable relations.
+  let network=false;
+  if(typeof document!=='undefined'&&typeof document.createElementNS==='function'){
+   // Build off-DOM first; if a platform cannot render the graphic, the full list still works.
+   try{const staging=el('div',null);network=renderCMNetwork(staging,branch,byId);if(network)section.append(staging);}
+   catch{el('small','Réseau graphique indisponible sur cet appareil : liste complète ci-dessous.',section).className='cm-network-note';}
+  }
+  const relations=el('details',null,section);relations.className='cm-network-relations';relations.open=!network||cmNetworkPlan(branch,[...byId.values()])?.some(p=>p.cycle);
+  el('summary','Liste des relations ('+branch.links.length+')',relations);
   for(const link of branch.links){
-   const item=el('div',null,section);item.className='cm-edge';
+   const item=el('div',null,relations);item.className='cm-edge';
    const row=el('div',null,item);row.className='cm-edge-row';
    el('strong',display(byId.get(link.from)),row).className='cm-node';
-   const relation=el('div',null,row);relation.className='cm-relation cm-'+link.effect+' cm-'+link.scope;
+   const relation=el('div',null,row);relation.className='cm-relation cm-'+link.effect+' cm-'+(link.scope==='direct'?'unspecified':link.scope);
    const arrow=el('span',symbol[link.effect],relation);arrow.className='cm-arrow';arrow.setAttribute('aria-hidden','true');
    el('span',cmLinkLabel(link),relation);
    el('strong',display(byId.get(link.to)),row).className='cm-node';
@@ -637,6 +792,9 @@ function renderCMPathways(card,d,review){
   const ul=el('ul',null,details);
   for(const l of branch.links){const li=el('li',null,ul);el('strong',byId.get(l.from).label+' — '+cmLinkLabel(l)+' — '+byId.get(l.to).label,li);el('p',l.detail,li).className='cm-link-detail';}
  }
+ const connected=new Set(d.branches.flatMap(b=>b.links.flatMap(l=>[l.from,l.to])));
+ const isolated=d.actors.filter(a=>!connected.has(a.id));
+ if(isolated.length){const other=el('details',null,card);other.className='cm-actor-list';el('summary','Acteurs sans relation représentée ('+isolated.length+')',other);const ul=el('ul',null,other);for(const a of isolated)el('li',(cmAlias(a)||a.label)+' : '+a.role,ul);}
  const entries=cmReviewEntries(d,review);
  if(entries.length){
   const warning=el('details',null,card);warning.className='cm-coverage-warning';
