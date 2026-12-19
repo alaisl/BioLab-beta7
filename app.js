@@ -521,6 +521,32 @@ function cmLinkLabel(link    ){return CM_EFFECTS[link.effect                    
 
 // A lexical aid, not a scientific coverage check. Never modify saved actors or edges.
 function cmAlias(a){return typeof a.frLabel==='string'&&a.frLabel.trim()&&a.frLabel.length<=100&&!/[\r\n]/.test(a.frLabel)?a.frLabel.trim():'';}
+const CM_DISPLAY_FR={
+ 'plant exudates':'Exsudats végétaux','l-malic acid':'Acide L-malique','plant polysaccharides':'Polysaccharides végétaux',
+ 'plant cell-wall polysaccharides':'Polysaccharides de la paroi végétale','unknown sensor':'Capteur inconnu',
+ 'matrix production':'Production de matrice','galactan utilization':'Utilisation du galactane',
+ 'chemoreceptors':'Chémorécepteurs','plant exudates / sugars':'Exsudats végétaux / sucres'
+};
+function cmDisplay(a){
+ const alias=cmAlias(a);if(alias&&cmNorm(alias)!==cmNorm(a.label))return alias;
+ const key=cmNorm(a.label);
+ if(Object.hasOwn(CM_DISPLAY_FR,key))return CM_DISPLAY_FR[key];
+ const operon=a.label.match(/^([A-Za-z0-9_-]+) operon$/i);if(operon)return 'Opéron '+operon[1];
+ const groups=a.label.split(/\s+\/\s+/);if(groups.length>1&&groups.every(x=>Object.hasOwn(CM_DISPLAY_FR,cmNorm(x))||/^[A-Za-z0-9_-]+ operon$/i.test(x)))return groups.map(label=>cmDisplay({label})).join(' / ');
+ const receptors=a.label.match(/^Chemoreceptors(\s*\([^()]+\))$/i);if(receptors)return 'Chémorécepteurs'+receptors[1];
+ return alias||a.label;
+}
+const CM_COMPARTMENTS={extracellular:'Extérieur',membrane:'Membrane',cytoplasm:'Cytoplasme',nucleus:'Noyau',periplasm:'Périplasme',cell_wall:'Paroi'};
+function cmLocation(a){
+ return Object.hasOwn(CM_COMPARTMENTS,a.compartment)&&typeof a.compartmentEvidence==='string'&&a.compartmentEvidence.trim()&&a.compartmentEvidence.length<=160&&!/[\r\n]/.test(a.compartmentEvidence)?CM_COMPARTMENTS[a.compartment]:'';
+}
+function cmFocusPrompt(title,topics){
+ const names=topics.map(t=>String(t).trim()).filter(Boolean).join(' ; ').slice(0,1250);
+ return ('Sur la diapo « '+String(title).slice(0,160)+' », approfondis uniquement : '+names+'. Explique avec des mots simples le rôle, la cause et la conséquence, puis le raisonnement niveau L3. Distingue ce qui est indiqué dans le cours, les compléments utiles et les incertitudes. Si j’ai choisi un détail, explique son intérêt pour le mécanisme sans affirmer qu’il est exigé ou non au partiel.').slice(0,2000);
+}
+function cmAction(parent,label,fn){
+ const b=el('button',label,parent);b.type='button';b.className='cm-action';b.addEventListener('click',fn);return b;
+}
 function cmLexicalReview(actors,text){
  const prose=String(text??'').split('\n').filter(l=>!/^\s*\[\[(?:FIGURE|VISUAL|CALC):/.test(l)).join('\n').split(/^#{1,6}\s+(?:Question de compréhension|À toi de jouer)\b/im)[0];
  const norm=cmNorm(prose.replace(/\[\[(?:FIGURE|VISUAL|CALC):[^\n]*\]\]/g,'').replace(/[*_`]/g,''));
@@ -615,7 +641,7 @@ function visualSummary(type,d,review){
 function scientificVisualText(value){return visualPieces(value).map(p=>p.type?visualSummary(p.type,p.data,p.review):p.text).join('\n');}
 
 // Lay out original edges without merging aliases, inferring links or assuming spatial compartments.
-// Every connected component is placed independently. Cycles use the complete textual fallback.
+// Every connected component is placed independently. Feedback edges use external lanes, preserving their direction.
 const CM_NET_STYLE={
  detection:{color:'#2476a7',dash:'2 4',end:'arrow',label:'Détection'},
  activation:{color:'#16734d',dash:'6 4',end:'arrow',label:'Activation (caractère direct non vérifié)'},
@@ -637,12 +663,18 @@ function cmNetworkPlan(branch,actors,compact=false){
   const group=[],q=[id];visited.add(id);
   while(q.length){const next=q.shift();group.push(next);for(const n of adjacency.get(next))if(!visited.has(n)){visited.add(n);q.push(n);}}
   const member=new Set(group),links=branch.links.map((link,index)=>({link,index})).filter(({link})=>member.has(link.from));
+  // Break cycles for ranking only, not for rendering. DFS back edges are routed outside the rows.
+  const allOut=new Map(group.map(id=>[id,[]]));
+  for(const entry of links)allOut.get(entry.link.from).push(entry);
+  const state=new Map(),feedback=new Set();
+  const dfs=id=>{state.set(id,1);for(const e of allOut.get(id)){const t=e.link.to;if(state.get(t)===1)feedback.add(e);else if(!state.has(t))dfs(t);}state.set(id,2);};
+  for(const id of group)if(!state.has(id))dfs(id);
   const indegree=new Map(group.map(id=>[id,0])),rank=new Map(group.map(id=>[id,0]));
   const outgoing=new Map(group.map(id=>[id,[]])),incoming=new Map(group.map(id=>[id,[]]));
-  for(const entry of links){const l=entry.link;indegree.set(l.to,indegree.get(l.to)+1);outgoing.get(l.from).push(entry);incoming.get(l.to).push(entry);}
+  for(const entry of links){const l=entry.link;if(!feedback.has(entry))indegree.set(l.to,indegree.get(l.to)+1);outgoing.get(l.from).push(entry);incoming.get(l.to).push(entry);}
   const ready=group.filter(id=>!indegree.get(id));let count=0;
-  while(ready.length){const id=ready.shift();count++;for(const {link:l} of outgoing.get(id)){rank.set(l.to,Math.max(rank.get(l.to),rank.get(id)+1));indegree.set(l.to,indegree.get(l.to)-1);if(!indegree.get(l.to))ready.push(l.to);}}
-  if(count!==group.length){parts.push({cycle:true,ids:group,edges:links});continue;}
+  while(ready.length){const id=ready.shift();count++;for(const entry of outgoing.get(id)){if(feedback.has(entry))continue;const l=entry.link;rank.set(l.to,Math.max(rank.get(l.to),rank.get(id)+1));indegree.set(l.to,indegree.get(l.to)-1);if(!indegree.get(l.to))ready.push(l.to);}}
+  if(count!==group.length)return null;
   const rows=[];for(const id of group)(rows[rank.get(id)]??=[]).push(id);
   // Stable barycentric ordering: only geometry changes, never the input relations.
   const positions=new Map();const update=()=>rows.forEach(row=>row.forEach((id,i)=>positions.set(id,i)));
@@ -657,42 +689,50 @@ function cmNetworkPlan(branch,actors,compact=false){
     rows[r].sort((a,b)=>weight(a)-weight(b)||positions.get(a)-positions.get(b));update();
    }
   }
-  const pad=12,gap=compact?16:28,w=compact?116:154,rowGap=compact?55:60;
-  const long=links.filter(({link:l})=>rank.get(l.to)-rank.get(l.from)>1);
+  const available=typeof compact==='number'?compact:compact?340:500;
+  const gap=16,rowGap=44,pad=14,cols=Math.max(...rows.map(r=>r.length));
+  // Size for readable whole words. Use the actual reader width when available, with local scroll
+  // as a deliberate fallback for wide graphs. Avoid measuring a detached DOM node.
+  const label=id=>cmDisplay(byId.get(id));
+  let measure=str=>[...str].reduce((n,c)=>n+(/[MW@%]/.test(c)?10:/[ilI1.,: ]/.test(c)?4:7.6),0);
+  try{const ctx=document.createElement('canvas').getContext('2d');if(ctx){ctx.font='650 13px system-ui';measure=str=>ctx.measureText(str).width*1.10;}}catch{}
+  const longest=Math.max(...group.flatMap(id=>label(id).split(/\s+/).map(measure)));
+  const w=Math.min(248,Math.max(150,Math.ceil(Math.min(232,longest+22)),Math.floor((available-2*pad-(cols-1)*gap)/cols)));
+  const long=links.filter(e=>feedback.has(e)||rank.get(e.link.to)-rank.get(e.link.from)>1);
   const baseWidth=2*pad+Math.max(...rows.map(row=>row.length*w+(row.length-1)*gap));
-  const W=baseWidth+long.length*15;
+  const W=baseWidth+long.length*16;
   const nodeHeight=id=>{
-    const a=byId.get(id),label=cmAlias(a)||a.label;
-    // Conservative wrap allowance for long source labels, even unbroken strings.
-    const chars=compact?10:14;return Math.max(50,Math.ceil([...label].length/chars)*21+18);
+    const limit=w-20;let count=1,current='';
+    for(const word of label(id).split(/\s+/)){const width=measure(word);if(width>limit){if(current){count++;current='';}count+=Math.ceil(width/limit)-1;current=word.slice(-Math.max(1,Math.floor(word.length*limit/width)));}else if(current&&measure(current+' '+word)>limit){count++;current=word;}else current+=(current?' ':'')+word;}
+    return Math.max(48,count*19+18+(cmLocation(byId.get(id))?20:0));
   };
-  const nodes=new Map();let y=pad;
+  const nodes=new Map();let y=pad+(feedback.size?20:0);
   for(const row of rows){
    const h=Math.max(...row.map(nodeHeight)),rowW=row.length*w+(row.length-1)*gap;
    row.forEach((id,i)=>nodes.set(id,{id,x:(baseWidth-rowW)/2+i*(w+gap),y,w,h}));
    y+=h+rowGap;
   }
-  const H=y-rowGap+pad;
+  const H=y-rowGap+pad+(feedback.size?20:0);
   const port=(box,entries,entry)=>box.x+box.w*((entries.indexOf(entry)+1)/(entries.length+1));
   const edges=links.map(entry=>{
    const l=entry.link,a=nodes.get(l.from),b=nodes.get(l.to),x1=port(a,outgoing.get(l.from),entry),x2=port(b,incoming.get(l.to),entry),y1=a.y+a.h,y2=b.y-(CM_NET_STYLE[l.effect].end==='none'?0:5),mid=(y1+y2)/2;
    let d;
-   if(rank.get(l.to)-rank.get(l.from)>1){
-    const lane=baseWidth-4+15*(long.indexOf(entry)+1);
+   if(long.includes(entry)){
+    const lane=baseWidth-4+16*(long.indexOf(entry)+1);
     // Skip edges stay outside the occupied rows, using only the gap above/below each endpoint.
     d='M '+x1+' '+y1+' L '+x1+' '+(y1+16)+' L '+lane+' '+(y1+16)+' L '+lane+' '+(y2-16)+' L '+x2+' '+(y2-16)+' L '+x2+' '+y2;
    }else d='M '+x1+' '+y1+' C '+x1+' '+mid+' '+x2+' '+mid+' '+x2+' '+y2;
-   return {...entry,d};
+   return {...entry,d,feedback:feedback.has(entry)};
   });
-  parts.push({cycle:false,nodes:[...nodes.values()],edges,W,H});
+  parts.push({cycle:feedback.size>0,nodes:[...nodes.values()],edges,W,H});
  }
  return parts;
 }
 let cmNetSerial=0;
-function renderCMNetwork(parent,branch,byId){
+function renderCMNetwork(parent,branch,byId,context){
  const actors=[...byId.values()];
- const compact=typeof window!=='undefined'&&window.innerWidth<520;
- const plans=cmNetworkPlan(branch,actors,compact);
+ const available=context?.networkWidth|| (typeof window!=='undefined'?Math.max(270,Math.min(720,window.innerWidth-100)):500);
+ const plans=cmNetworkPlan(branch,actors,available);
  if(!plans)return false;
  const handle=el('div',null,parent);handle.className='cm-network';
  const nodesById=new Map(),edges=[];
@@ -705,23 +745,23 @@ function renderCMNetwork(parent,branch,byId){
   for(const {path,link} of edges)path.classList.toggle('cm-dimmed',!!selected&&link.from!==selected&&link.to!==selected);
   info.replaceChildren();
   if(!selected){el('p','Touche un acteur pour afficher son rôle et ses relations.',info);return;}
-  const actor=byId.get(selected),alias=cmAlias(actor);
-  el('strong',(alias||actor.label)+(alias&&cmNorm(alias)!==cmNorm(actor.label)?' · '+actor.label:''),info);
+  const actor=byId.get(selected),alias=cmDisplay(actor);
+  el('strong',alias+(cmNorm(alias)!==cmNorm(actor.label)?' · '+actor.label:''),info);
   el('p',actor.role,info);
+  if(cmLocation(actor))el('small','Localisation lue par l’IA : '+cmLocation(actor)+' — '+actor.compartmentEvidence,info);
   const ul=el('ul',null,info);
   for(const l of branch.links.filter(l=>l.from===selected||l.to===selected)){
    const a=byId.get(l.from),b=byId.get(l.to);
-   el('li',(cmAlias(a)||a.label)+' — '+cmLinkLabel(l)+' — '+(cmAlias(b)||b.label)+' : '+l.detail,ul);
+   el('li',cmDisplay(a)+' — '+cmLinkLabel(l)+' — '+cmDisplay(b)+' : '+l.detail,ul);
   }
+  if(context?.focusTopic)cmAction(info,'Approfondir cet acteur',()=>context.focusTopic([actor.label+' ('+cmDisplay(actor)+')']));
   const reset=el('button','Fermer le détail',info);reset.type='button';reset.className='cm-graph-close';
   reset.addEventListener('click',()=>{const prev=selected;choose(prev);nodesById.get(prev)?.focus();});
  };
  for(const part of plans){
-  if(part.cycle){
-   const note=el('p','Boucle ou relations réciproques : voir la liste des relations ci-dessous pour conserver toutes les flèches sans ambiguïté.',handle);note.className='cm-network-note';continue;
-  }
+  if(part.cycle)el('small','Boucle : les liens de retour passent à l’extérieur du réseau, sans changer leur sens.',handle).className='cm-network-note';
   const scroll=el('div',null,handle);scroll.className='cm-network-scroll';scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Réseau de relations : '+branch.title);scroll.tabIndex=0;
-  if(compact&&part.W>250)el('small','Fais défiler le réseau horizontalement si nécessaire.',handle).className='cm-network-note';
+  if(part.W>available)el('small','Fais défiler le réseau horizontalement si nécessaire.',handle).className='cm-network-note';
   const canvas=el('div',null,scroll);canvas.className='cm-network-canvas';canvas.style.width=part.W+'px';canvas.style.height=part.H+'px';
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+part.W+' '+part.H);svg.setAttribute('aria-hidden','true');svg.classList.add('cm-network-lines');canvas.append(svg);
   const S=(tag,attrs,p)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));p.append(n);return n};
@@ -740,8 +780,9 @@ function renderCMNetwork(parent,branch,byId){
    const title=S('title',{},path);title.textContent=cmLinkLabel(e.link)+' : '+e.link.detail;
   }
   for(const n of part.nodes){
-   const actor=byId.get(n.id),name=cmAlias(actor)||actor.label;
-   const btn=el('button',name,canvas);btn.type='button';btn.className='cm-graph-node';
+   const actor=byId.get(n.id),name=cmDisplay(actor);
+   const btn=el('button',cmLocation(actor)?null:name,canvas);btn.type='button';btn.className='cm-graph-node';
+   if(cmLocation(actor)){el('span',name,btn);el('small',cmLocation(actor),btn).className='cm-location-tag';btn.setAttribute('data-compartment',actor.compartment);}
    btn.style.left=n.x+'px';btn.style.top=n.y+'px';btn.style.width=n.w+'px';btn.style.height=n.h+'px';
    btn.setAttribute('aria-label',name+' : afficher le rôle');btn.setAttribute('aria-pressed','false');btn.setAttribute('data-actor-id',actor.id);
    btn.addEventListener('click',()=>{choose(actor.id);if(selected)info.scrollIntoView?.({block:'nearest',behavior:'auto'});});nodesById.set(actor.id,btn);
@@ -756,27 +797,56 @@ function renderCMNetwork(parent,branch,byId){
   const sample=el('span',s.end==='bar'?'⊣':s.end==='arrow'?'→':'—',item);sample.className='cm-net-sample';sample.style.color=s.color;sample.style.borderBottom=s.dash?'2px dashed currentColor':'2px solid currentColor';sample.setAttribute('aria-hidden','true');
   el('span',s.label,item);
  }
- el('small','Les croisements ne sont pas des jonctions. La position des blocs n’indique ni compartiment cellulaire ni chronologie démontrée.',handle).className='cm-network-note';
+ el('small','Les croisements ne sont pas des jonctions. La disposition ne prouve ni localisation ni chronologie. Les étiquettes de localisation, si présentes, viennent de la lecture IA de la source.',handle).className='cm-network-note';
  return true;
 }
 
-function renderCMPathways(card,d,review){
+function renderCMPathways(card,d,review,context){
  el('figcaption',d.caption,card);
  const byId=new Map(d.actors.map(a=>[a.id,a])),symbol={activation:'→',inhibition:'⊣',association:'—',unknown:'?',detection:'→',sequence:'→',conversion:'→',transport:'→'};
- const display=a=>cmAlias(a)||a.label;
+ const display=cmDisplay;
  if(!d.branches.length)el('p','Aucun lien suffisamment lisible pour tracer une voie.',card);
+ const focus=!!context?.focusTopic,sections=[],controls=[];
+ const branchWidth=context?.networkWidth>=710?Math.floor(context.networkWidth/2)-5:context?.networkWidth;
+ const prefs=focus?context.loadFocus?.(d):null;
+ let selection=new Set(Array.isArray(prefs)?prefs.filter(x=>d.branches.some(b=>b.title===x)):[]);
+ let overview=focus?prefs==='all':true;
+ let selectedSummary,askSelection;
+ const refresh=()=>{
+  for(const {branch,section} of sections)section.hidden=focus&&!overview&&!selection.has(branch.title);
+  for(const {branch,b} of controls)b.setAttribute('aria-pressed',String(selection.has(branch.title)));
+  if(selectedSummary)selectedSummary.textContent=overview?'Toutes les voies affichées':selection.size?selection.size+' voie(s) sélectionnée(s)':'Choisis une ou plusieurs voies à explorer.';
+  if(askSelection)askSelection.disabled=!selection.size;
+  if(focus)context.saveFocus?.(d,overview?'all':[...selection]);
+ };
+ if(focus&&d.branches.length){
+  const toolbar=el('div',null,card);toolbar.className='cm-focus';
+  el('h4','Qu’as-tu envie d’approfondir ?',toolbar);
+  el('p','Choisis les voies utiles pour toi. Les autres restent accessibles ; ce choix ne détermine pas ce qui est au programme.',toolbar);
+  const chips=el('div',null,toolbar);chips.className='cm-focus-chips';
+  for(const branch of d.branches){
+   const b=cmAction(chips,branch.title,()=>{overview=false;selection.has(branch.title)?selection.delete(branch.title):selection.add(branch.title);refresh();});
+   controls.push({branch,b});
+  }
+  const actions=el('div',null,toolbar);actions.className='cm-focus-actions';
+  cmAction(actions,'Vue globale · toutes les voies',()=>{overview=true;refresh();});
+  cmAction(actions,'Revenir au choix',()=>{overview=false;selection.clear();refresh();});
+  askSelection=cmAction(actions,'Approfondir ma sélection',()=>context.focusTopic(d.title,[...selection]));
+  selectedSummary=el('small',null,toolbar);selectedSummary.setAttribute('aria-live','polite');
+ }
  const grid=el('div',null,card);grid.className='cm-branch-grid';
  for(const branch of d.branches){
   const section=el('section',null,grid);section.className='cm-branch';
-  el('h4',branch.title,section);
+  el('h4',branch.title,section);sections.push({branch,section});
+  if(focus)cmAction(section,'Approfondir cette voie',()=>context.focusTopic(d.title,[branch.title]));
   // Older saved records use the same validated, immutable relations.
   let network=false;
   if(typeof document!=='undefined'&&typeof document.createElementNS==='function'){
    // Build off-DOM first; if a platform cannot render the graphic, the full list still works.
-   try{const staging=el('div',null);network=renderCMNetwork(staging,branch,byId);if(network)section.append(staging);}
+   try{const staging=el('div',null);network=renderCMNetwork(staging,branch,byId,{networkWidth:branchWidth,focusTopic:focus?topics=>context.focusTopic(d.title,topics):undefined});if(network)section.append(staging);}
    catch{el('small','Réseau graphique indisponible sur cet appareil : liste complète ci-dessous.',section).className='cm-network-note';}
   }
-  const relations=el('details',null,section);relations.className='cm-network-relations';relations.open=!network||cmNetworkPlan(branch,[...byId.values()])?.some(p=>p.cycle);
+  const relations=el('details',null,section);relations.className='cm-network-relations';relations.open=!network;
   el('summary','Liste des relations ('+branch.links.length+')',relations);
   for(const link of branch.links){
    const item=el('div',null,relations);item.className='cm-edge';
@@ -790,21 +860,22 @@ function renderCMPathways(card,d,review){
   const details=el('details',null,section);details.className='cm-branch-details';
   el('summary','Détails des relations ('+branch.links.length+')',details);
   const ul=el('ul',null,details);
-  for(const l of branch.links){const li=el('li',null,ul);el('strong',byId.get(l.from).label+' — '+cmLinkLabel(l)+' — '+byId.get(l.to).label,li);el('p',l.detail,li).className='cm-link-detail';}
+  for(const l of branch.links){const li=el('li',null,ul);el('strong',byId.get(l.from).label+' — '+cmLinkLabel(l)+' — '+byId.get(l.to).label,li);el('p',l.detail,li).className='cm-link-detail';if(focus)cmAction(li,'Approfondir ce lien',()=>context.focusTopic(d.title,[byId.get(l.from).label+' — '+cmLinkLabel(l)+' — '+byId.get(l.to).label]));}
  }
+ refresh();
  const connected=new Set(d.branches.flatMap(b=>b.links.flatMap(l=>[l.from,l.to])));
  const isolated=d.actors.filter(a=>!connected.has(a.id));
- if(isolated.length){const other=el('details',null,card);other.className='cm-actor-list';el('summary','Acteurs sans relation représentée ('+isolated.length+')',other);const ul=el('ul',null,other);for(const a of isolated)el('li',(cmAlias(a)||a.label)+' : '+a.role,ul);}
+ if(isolated.length){const other=el('details',null,card);other.className='cm-actor-list';el('summary','Acteurs sans relation représentée ('+isolated.length+')',other);const ul=el('ul',null,other);for(const a of isolated){const li=el('li',display(a)+' : '+a.role,ul);if(focus)cmAction(li,'Approfondir',()=>context.focusTopic(d.title,[a.label]));}}
  const entries=cmReviewEntries(d,review);
  if(entries.length){
   const warning=el('details',null,card);warning.className='cm-coverage-warning';
   el('summary','Repérage des termes dans l’explication',warning);
-  el('p','Un libellé différent ne signifie pas un oubli. Ce repérage lexical ne vérifie ni les rôles ni les relations ; compare à la diapo.',warning);
+  el('p','La carte peut être plus détaillée que l’explication. Ce repérage n’est ni une liste à apprendre ni une validation des rôles et relations ; compare à la diapo.',warning);
   const ul=el('ul',null,warning);for(const entry of entries)el('li',entry,ul);
  }
  const glossary=el('details',null,card);glossary.className='cm-actor-list';
  el('summary','Tous les acteurs identifiés ('+d.actors.length+')',glossary);
- const dl=el('dl',null,glossary);for(const a of d.actors){el('dt',a.label+(cmAlias(a)&&cmNorm(cmAlias(a))!==cmNorm(a.label)?' — '+cmAlias(a):''),dl);el('dd',a.role,dl);}
+ const dl=el('dl',null,glossary);for(const a of d.actors){el('dt',a.label+(cmNorm(display(a))!==cmNorm(a.label)?' — '+display(a):''),dl);const dd=el('dd',a.role,dl);if(cmLocation(a))el('small','Localisation IA : '+cmLocation(a)+' — '+a.compartmentEvidence,dd);if(focus)cmAction(dd,'Approfondir',()=>context.focusTopic(d.title,[a.label]));}
  el('p','Limites : '+d.limits,card);
 }
 function renderScientificVisual(parent,type,d,context,review){
@@ -812,9 +883,15 @@ function renderScientificVisual(parent,type,d,context,review){
  el('h3',d.title,card);
  const flag=el('small',type==='FIGURE'?'Analyse IA de la figure · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible',unreadable:'illisible'}[d.readability]):d.kind==='pathways'?'Lecture IA · page '+d.page+' · '+({legible:'lisible',partial:'partiellement lisible'}[d.readability]):d.origin==='schematic'?'Schéma qualitatif · aucune donnée expérimentale':(d.origin==='estimated'?'Données estimées par IA':'Données relevées par IA')+' · à vérifier, page '+d.page,card);flag.className='scientific-visual-status';if(d.sourceLabel&&d.page)el('p',d.sourceLabel+' · page '+d.page+(d.locator?' · '+d.locator:''),card).className='scientific-visual-provenance';
  if(type==='FIGURE'){
-  for(const [title,content] of figureFields(d)){el('h4',title,card);if(Array.isArray(content)){if(!content.length)el('p','Non lisibles.',card);else {const ul=el('ul',null,card);for(const x of content)el('li',x,ul)}}else el('p',content,card);}
+  for(const [title,content] of figureFields(d)){
+   const host=context?.focusTopic?el('details',null,card):card;
+   if(context?.focusTopic){host.className='cm-figure-topic';el('summary',title,host);host.open=title==='Interprétation'||d.readability==='unreadable';}
+   else el('h4',title,host);
+   if(Array.isArray(content)){if(!content.length)el('p','Non lisibles.',host);else {const ul=el('ul',null,host);for(const x of content){const li=el('li',x,ul);if(context?.focusTopic&&d.readability!=='unreadable'&&content.length>1)cmAction(li,'Approfondir cette observation',()=>context.focusTopic(d.title,[x]));}}}else el('p',content,host);
+   if(context?.focusTopic&&d.readability!=='unreadable')cmAction(host,'Approfondir cet aspect',()=>context.focusTopic(d.title,[title]));
+  }
  }else if(d.kind==='pathways'){
-  renderCMPathways(card,d,review);
+  renderCMPathways(card,d,review,context);
  }else if(d.kind==='mechanism'){
   el('figcaption',d.caption,card);bioSceneRender(card,d.diagram);
  }else{
@@ -859,6 +936,7 @@ function renderScientificVisual(parent,type,d,context,review){
   if(d.xLabel)el('p','Axe X : '+d.xLabel+' · Axe Y : '+d.yLabel,card);
   const detail=el('details',null,card);el('summary','Données et légende textuelles',detail);el('p',visualSummary(type,d).split('\n').slice(2).join('\n'),detail).style.whiteSpace='pre-wrap';
  }
+ if(context?.focusTopic&&type==='VISUAL'&&d.kind!=='pathways')cmAction(card,'Approfondir cette représentation',()=>context.focusTopic(d.title,['Interprétation et points essentiels']));
  appendVisualOriginal(card,d,context);
  return card;
 }
@@ -890,7 +968,7 @@ function renderTutorTextPlain(parent,value){
  const lines=decodeTextEntities(value).replace(/\r\n?/g,'\n').replace(/[^\S\n]+(?=#{2,6}\s)/g,'\n').split('\n');
  let section=box,list=null;
  function body(text){for(const raw of text.replace(/[^\S\n]+(?=\d+\.\s+(?:\*\*|[A-ZÀ-Ü]))/g,'\n').replace(/[^\S\n]+(?=-\s+(?:\([a-z]\)|\*\*))/g,'\n').split('\n')){const line=raw.trim();if(!line){list=null;continue}const item=line.match(/^(?:[-*•]\s+|(\d+)\.\s+)(.+)$/);if(item){const tag=item[1]?'ol':'ul';if(!list||list.tagName.toLowerCase()!==tag){list=el(tag,null,section);if(item[1])list.start=Number(item[1])}inline(el('li',null,list),item[2]);}else{list=null;inline(el('p',null,section),line)}}}
- for(const raw of lines){const line=raw.trim();if(!line){list=null;continue}const h=line.match(/^#{1,6}\s+(.+)$/);if(!h){body(line);continue}list=null;section=el('div',null,box);section.className='tutor-section';const text=h[1];const k=text.match(known);let title='',rest='';if(k){title=k[1];rest=text.slice(title.length).trim()}else if(text.length<=85&&!/[.!?]\s/.test(text)){title=text}else{title='';rest=text}if(title){inline(el('h3',null,section),title);if(/^(?:[IVX]+\.\s*)?Idée (?:essentielle|principale)$/i.test(title))section.classList.add('tutor-essential');if(/question/i.test(title))section.classList.add('tutor-question')}if(rest)body(rest)}return box;
+ for(const raw of lines){const line=raw.trim();if(!line){list=null;continue}const h=line.match(/^#{1,6}\s+(.+)$/);if(!h){body(line);continue}list=null;section=el('div',null,box);section.className='tutor-section';const text=h[1];const k=text.match(known);let title='',rest='';if(k){title=k[1];rest=text.slice(title.length).trim()}else if(text.length<=85&&!/[.!?]\s/.test(text)){title=text}else{title='';rest=text}if(title){inline(el('h3',null,section),title);if(/^(?:[IVX]+\.\s*)?Idée (?:essentielle|principale)$/i.test(title))section.classList.add('tutor-essential');if(/^(?:Vocabulaire utile|Comment ça fonctionne|Schémas et observations)$/i.test(title))section.classList.add('cm-reading-detail');if(/question/i.test(title))section.classList.add('tutor-question')}if(rest)body(rest)}return box;
 }
 
 // Dedicated safe renderer for revision sheets; preserve explicit Markdown hierarchy.
@@ -1202,14 +1280,27 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
  function priorTeaching(){return saved.get(legacyKey())||null;}
  function visibleHistory(){return current?.history||priorTeaching()?.history||[];}
  function activeExplanation(){return current?.explanation||(level.value==='detail'&&corrected(scientific.get(scienceKey(n))))||priorTeaching()?.explanation||'';}
- function slideVisualContext(){
-  const sourcePDF=pdf,sourceHash=hash,sourcePage=n;
-  return {currentPage:sourcePage,pageAllowed:(p,id)=>p===sourcePage&&id==null,openPage:async(host,p,id)=>{
+ function slideVisualContext(withFocus=false){
+  const sourcePDF=pdf,sourceHash=hash,sourcePage=n,sourceLevel=withFocus?level.value:null,sourceOwner=withFocus?user?.id:null;
+  const same=()=>sourcePDF===pdf&&sourceHash===hash&&sourcePage===n&&sourceLevel===level.value&&sourceOwner===user?.id;
+  const focusKey=d=>'cm-focus:'+c.id+':'+sourceHash+':'+sourcePage+':'+sourceLevel+':'+d.title;
+  const focus=withFocus?{
+   networkWidth:Math.max(250,Math.min(850,(output.clientWidth||window.innerWidth)-65)),
+   loadFocus:d=>same()?localRead(focusKey(d),null):null,
+   saveFocus:(d,value)=>{if(same())try{localWrite(focusKey(d),value)}catch{}},
+   focusTopic:(title,topics)=>{
+    if(!same()||!ready||busy)return;
+    const prompt=cmFocusPrompt(title,topics);
+    if(question.value.trim()&&question.value.trim()!==prompt&&!confirm('Remplacer ta question en cours par cette demande ciblée ?'))return;
+    question.value=prompt;question.scrollIntoView?.({block:'center',behavior:'auto'});question.focus?.({preventScroll:true});
+   }
+  }:{};
+  return {...focus,currentPage:sourcePage,pageAllowed:(p,id)=>p===sourcePage&&id==null,openPage:async(host,p,id)=>{
    if(!sourcePDF||sourcePDF!==pdf||sourceHash!==hash||sourcePage!==n||p!==n||id!=null||!ready||!canvas.width||!canvas.height)throw Error('Rouvre la diapositive originale.');
    const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;copy.setAttribute('aria-label','Diapositive originale '+p);copy.getContext('2d').drawImage(canvas,0,0);tdZoomPage(host,copy,'Diapositive originale '+p+' · PDF local');
   }};
  }
- function display(){output.replaceChildren();history.replaceChildren();question.value='';current=saved.get(key())||null;const row=scientific.get(scienceKey(n)),checked=level.value==='detail'&&corrected(row),legacy=priorTeaching(),shown=activeExplanation();if(shown){el('h3',current?'Comprendre la diapo':checked?'Explication contrôlée par IA':'Explication enregistrée',output);if(!current)el('small','Explication existante · améliore-la à la demande sans réanalyser le chapitre.',output);const embedded=BioLabRecall.LEVELS.includes(level.value)?BioLabRecall.extract(shown):null;renderTutorText(output,embedded?.body||shown,slideVisualContext());el('small','État : '+(current?.state||legacy?.state||'À revoir'),output);const other=[['Contrôle scientifique précédent',checked],['Explication précédente',legacy?.explanation]].filter((x,i,all)=>x[1]&&x[1]!==shown&&all.findIndex(y=>y[1]===x[1])===i);for(const [title,text] of other){const d=el('details',null,output);el('summary',title,d);renderTutorText(d,text);}for(const t of visibleHistory()){el('strong',t.q,history);renderTutorText(history,t.a,slideVisualContext());}}else{el('p',row?'Analyse scientifique conservée. Aucune explication pédagogique enregistrée pour ce mode.':'Aucune explication enregistrée pour cette diapo.',output);}if(row){const d=el('details',null,output);el('summary','Détails du contrôle scientifique',d);scienceDetails(d,row);if(!checked&&corrected(row)){const x=el('details',null,d);el('summary','Explication détaillée contrôlée',x);renderTutorText(x,corrected(row));}}drawRecall(shown);}
+ function display(){output.replaceChildren();history.replaceChildren();question.value='';current=saved.get(key())||null;const row=scientific.get(scienceKey(n)),checked=level.value==='detail'&&corrected(row),legacy=priorTeaching(),shown=activeExplanation();if(shown){el('h3',current?'Comprendre la diapo':checked?'Explication contrôlée par IA':'Explication enregistrée',output);if(!current)el('small','Explication existante · améliore-la à la demande sans réanalyser le chapitre.',output);const embedded=BioLabRecall.LEVELS.includes(level.value)?BioLabRecall.extract(shown):null;const focusReading=el('div',null,output);focusReading.className='cm-reading-switch';const article=el('div',null,output);const modeKey='cm-reading:'+c.id+':'+hash+':'+n+':'+level.value;let essential=localRead(modeKey,false)===true;const update=()=>{article.classList.toggle('cm-essential-view',essential);short.setAttribute('aria-pressed',String(essential));complete.setAttribute('aria-pressed',String(!essential));};const short=cmAction(focusReading,'L’essentiel',()=>{essential=true;update();try{localWrite(modeKey,true)}catch{}}),complete=cmAction(focusReading,'Explication complète',()=>{essential=false;update();try{localWrite(modeKey,false)}catch{}});renderTutorText(article,embedded?.body||shown,slideVisualContext(true));update();el('small','État : '+(current?.state||legacy?.state||'À revoir'),output);const other=[['Contrôle scientifique précédent',checked],['Explication précédente',legacy?.explanation]].filter((x,i,all)=>x[1]&&x[1]!==shown&&all.findIndex(y=>y[1]===x[1])===i);for(const [title,text] of other){const d=el('details',null,output);el('summary',title,d);renderTutorText(d,text);}for(const t of visibleHistory()){el('strong',t.q,history);renderTutorText(history,t.a,slideVisualContext());}}else{el('p',row?'Analyse scientifique conservée. Aucune explication pédagogique enregistrée pour ce mode.':'Aucune explication enregistrée pour cette diapo.',output);}if(row){const d=el('details',null,output);el('summary','Détails du contrôle scientifique',d);scienceDetails(d,row);if(!checked&&corrected(row)){const x=el('details',null,d);el('summary','Explication détaillée contrôlée',x);renderTutorText(x,corrected(row));}}drawRecall(shown);}
 
 
 
