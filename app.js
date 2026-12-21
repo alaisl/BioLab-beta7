@@ -299,9 +299,9 @@ function renderRecallFeedback(parent,last){
  const box=el('div',null,parent);box.className='recall-feedback';
  el('strong',({correct:'✓ Bien compris',partial:'À consolider',incorrect:'À retravailler',uncertain:'À vérifier dans le cours'})[feedback.verdict],box).className='recall-state '+feedback.verdict;
  el('small','Ta réponse',box);el('p',last.answer,box);
- for(const [title,items] of [['Ce que tu as compris',feedback.correct],['Ce qu’il faut retravailler',feedback.missing]]){if(!items.length)continue;el('strong',title,box);const list=el('ul',null,box);for(const item of items)el('li',item,list)}
- if(feedback.expected){el('strong','Réponse attendue',box);el('p',feedback.expected,box)}
- if(feedback.limits)el('p',feedback.limits,box).className='recall-limits';
+ for(const [title,items] of [['Ce que tu as compris',feedback.correct],['Ce qu’il faut retravailler',feedback.missing]]){if(!items.length)continue;el('strong',title,box);const list=el('ul',null,box);for(const item of items)studyLine('li',item,list)}
+ if(feedback.expected){el('strong','Réponse attendue',box);studyLine('p',feedback.expected,box)}
+ if(feedback.limits)studyLine('p',feedback.limits,box).className='recall-limits';
  el('small','Retour IA basé sur la diapo, pas une note ni une validation indépendante.',box);
 }
 function renderRecallGaps(area,items,chapters,filter){
@@ -1059,11 +1059,58 @@ function renderVisualText(parent,value,plain,context){
 function renderTutorText(parent,value,context){return renderVisualText(parent,value,renderTutorTextPlain,context);}
 function linkedRenderCorrection(parent,value,context){return renderVisualText(parent,value,linkedRenderCorrectionPlain,context);}
 
+
+// Shared math presentation for tutor, recall, TD/TP and revision sheets.
+// Recover only recognizable TeX escapes lost while decoding JSON, inside math.
+// Keep original stored data unchanged; never infer a missing operator or value.
+function normalizeStudyTex(raw){
+ return String(raw)
+  .replace(/\f(rac)(?![a-zA-Z])/g,'\\f$1')
+  .replace(/\t(imes|ext|au|heta|an)(?![a-zA-Z])/g,'\\t$1')
+  .replace(/\x08(eta|inom|ar|oldsymbol)(?![a-zA-Z])/g,'\\b$1')
+  .replace(/\r(ight|ho)(?![a-zA-Z])/g,'\\r$1')
+  .replace(/\\*%/g,part=>(part.length-1)%2===0?part.slice(0,-1)+'\\%':part)
+  .replace(/[\x00-\x09\x0b-\x1f]/g,'\uFFFD');
+}
+function normalizeStudyMathText(value){
+ // Restrict repair to explicitly delimited formulas on one line. Preserve line breaks in prose.
+ return String(value??'').replace(/(\$\$)([^$\n]+)(\$\$)|(\$)([^$\n]+)(\$)|(\\\()([^\n]+?)(\\\))|(\\\[)([^\n]+?)(\\\])/g,
+ (_,a,b,c,d,e,f,g,h,i,j,k,l)=>a?a+normalizeStudyTex(b)+c:d?d+normalizeStudyTex(e)+f:g?g+normalizeStudyTex(h)+i:j+normalizeStudyTex(k)+l);
+}
+function appendStudyMath(node,part,raw){
+ const tex=normalizeStudyTex(raw);
+ // Plain readable fallback for simple numbers, units and symbols without MathJax;
+ // complex expressions retain their source notation if rendering is unavailable.
+ const symbols={Delta:'Δ',delta:'δ',alpha:'α',beta:'β',mu:'µ',sigma:'σ',rho:'ρ',theta:'θ',times:'×',cdot:'·',leq:'≤',geq:'≥',neq:'≠',rightarrow:'→'};
+ const fallback=tex.replace(/\\%/g,'%').replace(/\\([A-Za-z]+)(?![A-Za-z])/g,(m,c)=>symbols[c]||m);
+ const span=el('span',fallback,node);span.className='biolab-math';span.dataset.tex=tex;span.dataset.display=String(part.startsWith('$$')||part.startsWith('\\['));
+ if(tex.includes('\uFFFD')){span.textContent='[Formule à vérifier : '+fallback+']';return;}
+ renderScienceMath(span);
+}
+function renderStudyInline(node,value){
+ const text=normalizeStudyMathText(value);
+ for(const part of text.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([^\n]+?\\\)|\\\[[\s\S]+?\\\]|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\x60[^\x60\n]+\x60)/g)){
+  if(!part)continue;
+  const math=part.match(/^\$\$([\s\S]+)\$\$$|^\$([^$]+)\$$|^\\\(([\s\S]+)\\\)$|^\\\[([\s\S]+)\\\]$/);
+  if(math)appendStudyMath(node,part,math.slice(1).find(x=>x!==undefined));
+  else if(part.startsWith('**')&&part.endsWith('**'))renderStudyInline(el('strong',null,node),part.slice(2,-2));
+  else if(part.startsWith('*')&&part.endsWith('*'))renderStudyInline(el('em',null,node),part.slice(1,-1));
+  else if(part.startsWith('`')&&part.endsWith('`'))el('code',part.slice(1,-1),node);
+  else node.append(document.createTextNode(part));
+ }
+}
+function studyLine(tag,value,parent){
+ // Non-math plain text stays directly readable, and all AI text remains inert.
+ const str=String(value??'');
+ if(!/[\$*]|\\[([]/.test(str))return el(tag,str,parent);
+ const node=el(tag,null,parent);renderStudyInline(node,decodeTextEntities(str));return node;
+}
+
 function renderTutorTextPlain(parent,value){
  const box=el('div',null,parent);box.className='tutor-rich';
- const inline=(node,text)=>{for(const part of String(text).replace(/\*\*\*([^*\n]+)\*\*\*/g,'**$1**').replace(/(\*[^*\n]+\*)\*\*(?=\s*[:.,;!?]|$)/g,'$1').split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([^\n]+?\\\)|\\\[[\s\S]+?\\\]|\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g)){if(!part)continue;const math=part.match(/^\$\$([\s\S]+)\$\$$|^\$([^$]+)\$$|^\\\(([\s\S]+)\\\)$|^\\\[([\s\S]+)\\\]$/);if(math){const raw=math.slice(1).find(x=>x!==undefined);const tex=raw.replace(/(?:a\u030a|a\u0302|â|ã|å|σ)\s*(?=\^)/g,'\\sigma').replace(/σ/g,'\\sigma ');const span=el('span',part,node);span.className='biolab-math';span.dataset.tex=tex;span.dataset.display=String(part.startsWith('$$')||part.startsWith('\\['));renderScienceMath(span);}else if(part.startsWith('**')&&part.endsWith('**'))inline(el('strong',null,node),part.slice(2,-2));else if(part.startsWith('*')&&part.endsWith('*'))inline(el('em',null,node),part.slice(1,-1));else if(part.startsWith('`')&&part.endsWith('`'))el('code',part.slice(1,-1),node);else node.append(document.createTextNode(part));}};
+ const inline=(node,text)=>renderStudyInline(node,String(text).replace(/\*\*\*([^*\n]+)\*\*\*/g,'**$1**').replace(/(\*[^*\n]+\*)\*\*(?=\s*[:.,;!?]|$)/g,'$1'));
  const known=/^((?:[IVX]+\.\s*)?(?:Idée essentielle|Idée principale|Pourquoi c.est important|Comment ça fonctionne|Mécanismes de la division inégale|Mécanismes de l.asymétrie|Analyse des schémas \(micrographies\)|Schémas et observations|Résolution guidée|Résultats et interprétation|Rappel de la méthode|Complément pour comprendre|Limites|Compléments et Terminologie|Compléments|Mini-question de compréhension|Question de compréhension|À retenir|Morphogenèse asymétrique chez les protéobactéries))(?=\s|$)/i;
- const lines=decodeTextEntities(value).replace(/\r\n?/g,'\n').replace(/[^\S\n]+(?=#{2,6}\s)/g,'\n').split('\n');
+ const lines=normalizeStudyMathText(decodeTextEntities(value)).replace(/\r\n?/g,'\n').replace(/[^\S\n]+(?=#{2,6}\s)/g,'\n').split('\n');
  let section=box,list=null;
  function body(text){for(const raw of text.replace(/[^\S\n]+(?=\d+\.\s+(?:\*\*|[A-ZÀ-Ü]))/g,'\n').replace(/[^\S\n]+(?=-\s+(?:\([a-z]\)|\*\*))/g,'\n').split('\n')){const line=raw.trim();if(!line){list=null;continue}const item=line.match(/^(?:[-*•]\s+|(\d+)\.\s+)(.+)$/);if(item){const tag=item[1]?'ol':'ul';if(!list||list.tagName.toLowerCase()!==tag){list=el(tag,null,section);if(item[1])list.start=Number(item[1])}inline(el('li',null,list),item[2]);}else{list=null;inline(el('p',null,section),line)}}}
  const tableCells=line=>String(line).trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim());
@@ -1100,7 +1147,7 @@ function revisionEncoding(value){return decodeTextEntities(value).replace(/&([cC
 function revisionWarnings(value){const t=revisionEncoding(value), rules=[[/point d[’']inflexion/i,'Point d’inflexion : vérifier si le texte désigne à tort la demi-saturation michaélienne.'],[/\[[AE]\]₂|\[[AE]\]_2/g,'Indices 2 : vérifier les concentrations initiales dans le CM.'],[/G\s*=\s*H\s+TS|Delta H\s+T\\Delta S/i,'Gibbs : vérifier le signe moins (G = H − TS).'],[/k\s*[-−]\s*1\s*\/\s*k\s*\+?1/i,'Rapport des constantes : vérifier le sens de la réaction et la définition de K.'],[/renaturation/i,'Renaturation : vérifier les conditions de réversibilité.']];return rules.filter(([r])=>r.test(t)).map(([,m])=>m);}
 function revisionAudit(parent,value){const d=el('details',null,parent), warnings=revisionWarnings(value);el('summary','Contrôle local : '+warnings.length+' point(s) à vérifier',d);el('p','Repérage indicatif, non exhaustif. Aucune validation scientifique ni modification automatique des équations.',d);for(const w of warnings)el('p','⚠ '+w,d);}
 function normalizeRevisionMarkdown(value){
- const text=revisionEncoding(value).replace(/\r\n?/g,'\n');
+ const text=normalizeStudyMathText(revisionEncoding(value)).replace(/\r\n?/g,'\n');
  return text.split('\n').map(line=>{
   // Repair flattened tables only when a Markdown separator establishes their structure.
   const sep=line.match(/\|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|/);
@@ -1112,7 +1159,7 @@ function normalizeRevisionMarkdown(value){
 
 function renderRevisionText(parent,value){
  const box=el('div',null,parent);box.className='revision-rich';
- const inline=(node,text)=>{for(const part of String(text).split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([^\n]+?\\\)|\\\[[\s\S]+?\\\]|\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g)){if(!part)continue;const math=part.match(/^\$\$([\s\S]+)\$\$$|^\$([^$]+)\$$|^\\\(([\s\S]+)\\\)$|^\\\[([\s\S]+)\\\]$/);if(math){const raw=math.slice(1).find(x=>x!==undefined);const tex=raw;const span=el('span',part,node);span.className='biolab-math';span.dataset.tex=tex;span.dataset.display=String(part.startsWith('$$')||part.startsWith('\\['));renderScienceMath(span);}else if(part.startsWith('**')&&part.endsWith('**'))inline(el('strong',null,node),part.slice(2,-2));else if(part.startsWith('*')&&part.endsWith('*'))inline(el('em',null,node),part.slice(1,-1));else if(part.startsWith('`')&&part.endsWith('`'))el('code',part.slice(1,-1),node);else node.append(document.createTextNode(part));}};
+ const inline=renderStudyInline;
  let stack=[],last=null;
  const lines=normalizeRevisionMarkdown(value).split('\n');
  // Recover obvious flattened groups only: a standalone bold label ending in a colon.
@@ -1469,7 +1516,7 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
  function drawRecall(shown=activeExplanation()){
   recallPanel.replaceChildren();const k=recallKey();recallPanel.hidden=!shown||!k||!pdf;if(recallPanel.hidden)return;
   el('h3','À toi de jouer',recallPanel);if(recallConflicts.has(k)){el('p','Rappels en conflit : recharge le CM avant de modifier. Aucun essai écrasé.',recallPanel);return}
-  const embedded=BioLabRecall.extract(shown),r=recallRows.get(k)?.record,last=r?.attempts.at(-1),q=r?.question||embedded?.question;
+  const embedded=BioLabRecall.extract(shown)||BioLabRecall.extract(normalizeStudyMathText(shown)),r=recallRows.get(k)?.record,last=r?.attempts.at(-1),q=r?.question||embedded?.question;
   if(!q){
     el('p','Vérifie si tu peux expliquer cette notion de mémoire.',recallPanel);
     button(recallPanel,'Créer une question (1 requête IA)',()=>runRecall(k,async check=>{
@@ -1479,7 +1526,7 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
       await storeRecall(BioLabRecall.create({hash,page:n,level:level.value,name:selectedPDF(file).name.slice(0,500),question:result.recall.question,topic:result.recall.topic,origin:'generated'}));
     }));return;
   }
-  el('p',q,recallPanel).className='recall-question';
+  studyLine('p',q,recallPanel).className='recall-question';
   if(last?.feedback&&!recallRetry.has(k)){
     renderRecallFeedback(recallPanel,last);
     const v=BioLabRecall.summary(r);if(v.when)el('small',v.due?'Rappel disponible maintenant.':'À revoir le '+new Date(v.when).toLocaleDateString('fr-FR')+'.',recallPanel);
