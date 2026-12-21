@@ -1,7 +1,7 @@
 /* Beta 7.0 — only auth and membership reach production. Course data never does. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.BioLabBeta=api})(typeof globalThis!=='undefined'?globalThis:this,function(){
  'use strict';
- const BUILD='7.0-beta1', CLIENT_BUILD='7.0-beta6.8-dev', PREFIX='blbeta7:', DATABASE='blbeta7-course-data', LIMIT=12;
+ const BUILD='7.0-beta1', CLIENT_BUILD='7.0-beta6.8.1-dev', PREFIX='blbeta7:', DATABASE='blbeta7-course-data';
  const TABLES=new Set(['academic_years','semesters','subjects','chapters','course_groups','course_group_links','course_cm_links','notes','flashcards','question_bank','exam_answers','library_visibility','documents','workshops','account_sync']);
  const clone=x=>structuredClone(x);
  const error=message=>({data:null,error:new Error(message)});
@@ -110,12 +110,12 @@
   return Object.freeze({from,auth,rpc:async()=>error('Administration désactivée dans la bêta.')});
  }
  function interrupted(message){const e=new Error(message);e.betaStop=true;return e}
- function countBudget(rows){if(!Array.isArray(rows)||rows.length>1)throw interrupted('Compteur bêta illisible (403).');const n=rows.length?rows[0]:0;if(!Number.isInteger(n)||n<0||n>LIMIT)throw interrupted('Compteur bêta illisible (403).');return n}
- async function budget(transact,owner,day=new Date().toISOString().slice(0,10)){if(!owner)throw interrupted('Connexion requise (403).');const used=await transact([owner,'beta-ai-budget',day],false,rows=>({rows,value:countBudget(rows)}));return {used,limit:LIMIT,remaining:LIMIT-used,day}}
- async function reserve(transact,owner,day=new Date().toISOString().slice(0,10)){if(!owner)throw interrupted('Connexion requise (403).');return transact([owner,'beta-ai-budget',day],true,old=>{const n=countBudget(old);if(n>=LIMIT)throw interrupted('Limite bêta atteinte pour aujourd’hui. Les analyses enregistrées restent disponibles. (429)');return {rows:[n+1],value:n+1}})}
+ function countBudget(rows){if(!Array.isArray(rows)||rows.length>1)throw interrupted('Compteur bêta illisible (403).');const n=rows.length?rows[0]:0;if(!Number.isSafeInteger(n)||n<0)throw interrupted('Compteur bêta illisible (403).');return n}
+ async function budget(transact,owner,day=new Date().toISOString().slice(0,10)){if(!owner)throw interrupted('Connexion requise (403).');const used=await transact([owner,'beta-ai-budget',day],false,rows=>({rows,value:countBudget(rows)}));return {used,day}}
+ async function reserve(transact,owner,day=new Date().toISOString().slice(0,10)){if(!owner)throw interrupted('Connexion requise (403).');return transact([owner,'beta-ai-budget',day],true,old=>{const n=countBudget(old);if(n===Number.MAX_SAFE_INTEGER)throw interrupted('Compteur bêta saturé (403).');return {rows:[n+1],value:n+1}})}
  function captureLease(owner,epoch){if(!owner)throw interrupted('Connexion requise (403).');return Object.freeze({owner,epoch})}
  function checkLease(lease,owner,epoch){if(!lease||lease.owner!==owner||lease.epoch!==epoch)throw interrupted('Session de test changée : réponse non enregistrée (403).')}
  function localSnapshot(native,owner){if(typeof owner!=='string'||!owner)throw Error('Compte requis');const prefixes=[PREFIX+'biolab40:'+owner+':',PREFIX+'biolab-note-draft:'+owner+':'];const out=Object.create(null);for(let i=0;i<native.length;i++){const k=native.key(i);if(typeof k==='string'&&prefixes.some(p=>k.startsWith(p))){const value=native.getItem(k);if(value!==null)out[k.slice(PREFIX.length)]=value}}return out}
 
- return Object.freeze({BUILD,CLIENT_BUILD,LIMIT,storage,validLocation,indexedDriver,createAdapter,reserve,budget,interrupted,captureLease,checkLease,localSnapshot});
+ return Object.freeze({BUILD,CLIENT_BUILD,storage,validLocation,indexedDriver,createAdapter,reserve,budget,interrupted,captureLease,checkLease,localSnapshot});
 });
