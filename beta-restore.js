@@ -128,7 +128,7 @@
     if(suffix==='syncQueue'){let q;try{q=JSON.parse(v)}catch{fail('Modifications en attente illisibles.')}ok(obj(q)&&Object.keys(q).length===0,'La sauvegarde contient des modifications en attente. Réexporte après leur enregistrement.');}
     skipped.push(k);continue;
    }
-   ok(k.startsWith(draft)||k.startsWith(prefix)&&/^(?:primaryPDF:|tdConversationRC4:|tdProgressRC4:|tdClarificationsV1:|tdGapsRC4:|gapRetryV1:|lab-case-v1:gen-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|lab-attempt-v1:(?:gen-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:wb|elisa|flow|bradford|bca|enzyme|qpcr|pcr)-[123])$)/.test(suffix),'Clé locale non reconnue : restauration interrompue.');
+   ok(k.startsWith(draft)||k.startsWith(prefix)&&/^(?:primaryPDF:|tdConversationRC4:|tdProgressRC4:|tdClarificationsV1:|tdGapsRC4:|gapRetryV1:|lab-preference-v1$|lab-case-v1:gen-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|lab-attempt-v1:(?:gen-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:wb|elisa|flow|bradford|bca|enzyme|qpcr|pcr)-[123])$)/.test(suffix),'Clé locale non reconnue : restauration interrompue.');
    if((k.startsWith(prefix)||k.startsWith(draft)&&!k.includes(':recall:'))){try{inspectJSON(JSON.parse(v))}catch{fail('Donnée locale illisible.')}}
    if(Object.hasOwn(current,k)){if(current[k]!==v)conflicts.push('brouillon ou préférence');else skipped.push(k)}else adds[k]=v;
   }return {adds,conflicts,skipped};

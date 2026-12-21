@@ -60,6 +60,7 @@ async function betaFetch(url,init,lease=betaLease()){
   if(betaEnabledOwner!==owner)throw BioLabBeta.interrupted('Active Gemini dans le bandeau de la bêta avant de lancer une génération (403).');
   if(membership?.status!=='approved')throw BioLabBeta.interrupted('Accès refusé (403).');
   if(['lab_generate','lab_coach'].includes(body.action)&&!betaCapabilities.has('lab-cases-v1'))throw BioLabBeta.interrupted('Mets à jour la fonction biolab-ai-beta puis réactive Gemini pour les nouvelles enquêtes (403).');
+  if(['lab_generate','lab_coach'].includes(body.action)&&body.academicLevel&&body.academicLevel!=='L3'&&!betaCapabilities.has('lab-levels-v1'))throw BioLabBeta.interrupted('Pour ce niveau d’études, mets à jour biolab-ai-beta puis réactive Gemini (403).');
   if(body.action==='tutor_recall'&&!betaCapabilities.has('recall-v1'))throw BioLabBeta.interrupted('Le rappel actif nécessite le serveur bêta compatible. Réactive Gemini après sa mise à jour (403).');
   try{await BioLabBeta.reserve(betaTransact,owner);void refreshBetaBudget();}catch(e){pauseBeta(lease,e.message);throw BioLabBeta.interrupted(e.message.endsWith('(429)')?e.message:e.message+' (403)')}
   checkBetaLease(lease);
@@ -2418,7 +2419,13 @@ const LAB_CASES=[
  ['La concentration totale en protéines.','La couleur générale du gel.','Une confirmation adaptée de la séquence et des jonctions.'],2,'La taille et la détection de la région ciblée ne distinguent pas nécessairement des séquences différentes de même longueur. Une confirmation de séquence et des jonctions appropriées est complémentaire pour vérifier l’intégrité et l’orientation.')
 ];
 const LAB_GENERATE_MODES=[['targeted','Une technique précise'],['cross','Croiser plusieurs techniques'],['surprise','Identifier moi-même la technique'],['results','Interpréter des résultats'],['design','Construire une démarche expérimentale'],['diagnostic','Comprendre un résultat inattendu'],['course','À partir de mes cours']];
-const LAB_LEVELS=[['auto','Adapté à mes dernières réponses'],['bases','Consolider les bases'],['L3','Niveau L3'],['avance','Défi avancé']];
+// The legacy wire value "L3" denotes standard difficulty; academicLevel is independent.
+const LAB_LEVELS=[['auto','Adaptée à mes dernières réponses'],['bases','Consolider les bases'],['L3','Standard'],['avance','Défi avancé']];
+const LAB_ACADEMIC_LEVELS=[['L1','Licence 1 (L1)'],['L2','Licence 2 (L2)'],['L3','Licence 3 (L3)'],['M1','Master 1 (M1)'],['M2','Master 2 (M2)'],['recherche','Recherche · analyse critique']];
+const labAcademicValid=id=>LAB_ACADEMIC_LEVELS.some(([v])=>v===id);
+const labAcademicLabel=id=>LAB_ACADEMIC_LEVELS.find(([v])=>v===id)?.[1]||'Licence 3 (L3)';
+const labCaseAcademic=c=>c?.academicLevel||'L3';
+const labDifficultyLabel=id=>LAB_LEVELS.find(([v])=>v===id)?.[1]||'Standard';
 const labText=(x,max)=>typeof x==='string'&&x.trim().length>0&&x.length<=max;
 const labCaseId=id=>typeof id==='string'&&/^(?:gen-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:wb|elisa|flow|bradford|bca|enzyme|qpcr|pcr)-[123])$/.test(id);
 function labValidCase(c){
@@ -2426,8 +2433,8 @@ function labValidCase(c){
  return !!(c&&Array.isArray(c.techniqueIds)&&c.techniqueIds.length>=1&&c.techniqueIds.length<=3&&new Set(c.techniqueIds).size===c.techniqueIds.length&&c.techniqueIds.every(id=>labMethod(id))&&labText(c.title,120)&&labText(c.context,2400)&&labText(c.q,500)&&labText(c.prompt,500)&&labText(c.criteria,3500)&&Array.isArray(c.answers)&&c.answers.length===3&&c.answers.every(x=>labText(x,400))&&new Set(c.answers.map(x=>labFold(x.trim()))).size===3&&Number.isInteger(c.correct)&&c.correct>=0&&c.correct<=2&&data&&Array.isArray(data.headers)&&data.headers.length<=5&&data.headers.every(x=>labText(x,90))&&Array.isArray(data.rows)&&data.rows.length<=8&&data.rows.every(row=>Array.isArray(row)&&row.length===data.headers.length&&row.every(x=>labText(x,120)))&&((data.headers.length>=2&&data.rows.length>=1)||(!data.headers.length&&!data.rows.length)));
 }
 function labGeneratedCase(r){
- if(!r||!labCaseId(r.id)||!r.id.startsWith('gen-')||!LAB_GENERATE_MODES.some(([id])=>id===r.mode)||!['bases','L3','avance'].includes(r.level)||typeof r.sourceTitle!=='string'||r.sourceTitle.length>250||!Number.isFinite(Date.parse(r.createdAt))||!labValidCase(r.case))return null;
- const c=r.case;return {...c,id:r.id,generated:true,mode:r.mode,level:r.level,sourceTitle:r.sourceTitle,sourceKind:r.sourceKind||'',createdAt:r.createdAt,techniqueId:c.techniqueIds[0],name:c.techniqueIds.map(id=>labMethod(id).name).join(' + '),feedback:c.criteria};
+ if(!r||!labCaseId(r.id)||!r.id.startsWith('gen-')||!LAB_GENERATE_MODES.some(([id])=>id===r.mode)||!['bases','L3','avance'].includes(r.level)||(r.academicLevel!==undefined&&!labAcademicValid(r.academicLevel))||typeof r.sourceTitle!=='string'||r.sourceTitle.length>250||!Number.isFinite(Date.parse(r.createdAt))||!labValidCase(r.case))return null;
+ const c=r.case;return {...c,id:r.id,generated:true,mode:r.mode,level:r.level,academicLevel:r.academicLevel||'L3',sourceTitle:r.sourceTitle,sourceKind:r.sourceKind||'',createdAt:r.createdAt,techniqueId:c.techniqueIds[0],name:c.techniqueIds.map(id=>labMethod(id).name).join(' + '),feedback:c.criteria};
 }
 const LAB_RATINGS={solid:'Solide',partial:'À compléter',incorrect:'À retravailler',uncertain:'À vérifier'};
 function labValidCoach(v,hint=false){return !!(v&&Object.hasOwn(LAB_RATINGS,v.logic)&&Object.hasOwn(LAB_RATINGS,v.conclusion)&&labText(v.feedback,1800)&&typeof v.nextQuestion==='string'&&v.nextQuestion.length<=500&&(!hint||v.nextQuestion.trim()))}
@@ -2450,8 +2457,19 @@ function labCaseStore(){
  function save(id,s){guard();const k=prefix+'lab-attempt-v1:'+id;if(!expected.has(id)||betaStorage.getItem(k)!==expected.get(id))throw Error('Ce brouillon a changé dans un autre onglet : recharge avant de l’enregistrer.');const v=JSON.stringify({...s,error:''});labReadState(v);betaStorage.setItem(k,v);expected.set(id,v)}
  function list(){const cases=[],warnings=[];for(const [k,v] of Object.entries(entries()))if(k.startsWith(prefix+'lab-case-v1:')){try{const c=labGeneratedCase(JSON.parse(v));if(!c||k!==prefix+'lab-case-v1:'+c.id)throw Error();cases.push(c)}catch{warnings.push('Une enquête illisible a été conservée sans modification.')}}return {cases:cases.sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),warnings}}
  function add(record){guard();const c=labGeneratedCase(record);if(!c)throw Error('Enquête invalide');const k=prefix+'lab-case-v1:'+c.id;if(betaStorage.getItem(k)!==null)throw Error('Identifiant déjà présent');betaStorage.setItem(k,JSON.stringify(record));return c}
- function recommended(){const attempts=[];for(const [k,v] of Object.entries(entries()))if(k.startsWith(prefix+'lab-attempt-v1:'))try{attempts.push(...labReadState(v).attempts)}catch{}const latest=attempts.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,5).filter(a=>a.logic!=='uncertain'&&a.conclusion!=='uncertain');if(latest.length<3)return 'L3';if(latest.filter(a=>a.logic==='solid'&&a.conclusion==='solid').length>=3)return 'avance';if(latest.filter(a=>['partial','incorrect'].includes(a.logic)||['partial','incorrect'].includes(a.conclusion)).length>=3)return 'bases';return 'L3'}
- return {guard,get,save,list,add,recommended};
+ function studyLevel(){guard();const raw=betaStorage.getItem(prefix+'lab-preference-v1');if(raw===null)return 'L3';const pref=JSON.parse(raw);if(!labAcademicValid(pref?.academicLevel))throw Error('Préférence de niveau illisible.');return pref.academicLevel}
+ function setStudyLevel(academicLevel){guard();if(!labAcademicValid(academicLevel))throw Error('Niveau d’études invalide');betaStorage.setItem(prefix+'lab-preference-v1',JSON.stringify({academicLevel}));}
+ function recommended(academicLevel='L3'){
+  const attempts=[],snapshot=entries();
+  for(const [k,v] of Object.entries(snapshot))if(k.startsWith(prefix+'lab-attempt-v1:'))try{
+   const id=k.slice((prefix+'lab-attempt-v1:').length);
+   const item=id.startsWith('gen-')?labGeneratedCase(JSON.parse(snapshot[prefix+'lab-case-v1:'+id]||'null')):LAB_CASES.find(c=>c.id===id);
+   if(item&&labCaseAcademic(item)===academicLevel)attempts.push(...labReadState(v).attempts);
+  }catch{}
+  const latest=attempts.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,5).filter(a=>a.logic!=='uncertain'&&a.conclusion!=='uncertain');
+  if(latest.length<3)return 'L3';if(latest.filter(a=>a.logic==='solid'&&a.conclusion==='solid').length>=3)return 'avance';if(latest.filter(a=>['partial','incorrect'].includes(a.logic)||['partial','incorrect'].includes(a.conclusion)).length>=3)return 'bases';return 'L3';
+ }
+ return {guard,get,save,list,add,recommended,studyLevel,setStudyLevel};
 }
 function labCaseData(parent,d){
  if(!d?.rows?.length)return;const wrap=el('div',null,parent);wrap.className='lab-case-data';el('small','Données fictives à interpréter',wrap);const table=el('table',null,wrap),head=el('tr',null,el('thead',null,table));for(const h of d.headers)el('th',h,head).setAttribute('scope','col');const tbody=el('tbody',null,table);for(const row of d.rows){const tr=el('tr',null,tbody);for(const v of row)el('td',v,tr)}labCaseChart(wrap,d);
@@ -2497,7 +2515,8 @@ function labCaseGenerator(host,store,bank,acceptCase,selectedScope){
  const panel=el('div',null,wrapper);panel.hidden=true;panel.className='lab-generate-panel';
  const kind=pick(panel,'Type d’enquête',LAB_GENERATE_MODES);kind.setAttribute('aria-label','Type d’enquête');
  const techniqueBox=el('div',null,panel);const tech=pick(techniqueBox,'Technique de départ',[['','Choisir une technique'],...LAB_METHODS.map(m=>[m.id,m.name])]);tech.setAttribute('aria-label','Technique de départ');tech.onchange=()=>{consent.checked=false};
- const level=pick(panel,'Difficulté',LAB_LEVELS);level.setAttribute('aria-label','Difficulté');
+ const academic=pick(panel,'Niveau d’études',LAB_ACADEMIC_LEVELS);academic.setAttribute('aria-label','Niveau d’études');try{academic.value=store.studyLevel()}catch(e){academic.value='L3';notice.textContent=e.message}
+ const level=pick(panel,'Difficulté',LAB_LEVELS);level.setAttribute('aria-label','Difficulté');level.value='L3';
  const suggestion=el('small',null,panel);
  const label=el('label','Thème ou question de départ (facultatif)',panel),focus=el('input',null,panel);focus.id='lab-gen-focus';label.htmlFor=focus.id;focus.setAttribute('aria-label','Thème ou question de départ');focus.maxLength=300;focus.placeholder='Ex. distinguer abondance et activité';
  const courseBox=el('div',null,panel);courseBox.hidden=true;courseBox.className='lab-course-source';
@@ -2547,18 +2566,18 @@ function labCaseGenerator(host,store,bank,acceptCase,selectedScope){
   if(busy||unsaved)return;if(!consent.checked){notice.textContent='Autorise l’envoi avant de générer.';return}
   if(kind.value==='targeted'&&!tech.value){notice.textContent='Choisis une technique.';return}
   if(kind.value==='course'&&!excerpt.value.trim()){notice.textContent='Ajoute un extrait de cours exploitable.';return}
-  let requestedLevel;try{store.guard();requestedLevel=level.value==='auto'?store.recommended():level.value}catch(e){notice.textContent=e.message;return}
-  const payload={action:'lab_generate',mode:kind.value,technique:kind.value==='targeted'?tech.value:'',level:requestedLevel,focus:focus.value.trim(),source:kind.value==='course'?excerpt.value.trim():'',sourceTitle:kind.value==='course'?(sourceTitle.value.trim()||'Extrait sélectionné'):'',avoid:bank().slice(-16).map(c=>c.q.slice(0,500))};
+  let requestedLevel;try{store.guard();requestedLevel=level.value==='auto'?store.recommended(academic.value):level.value}catch(e){notice.textContent=e.message;return}
+  const payload={action:'lab_generate',mode:kind.value,technique:kind.value==='targeted'?tech.value:'',level:requestedLevel,academicLevel:academic.value,focus:focus.value.trim(),source:kind.value==='course'?excerpt.value.trim():'',sourceTitle:kind.value==='course'?(sourceTitle.value.trim()||'Extrait sélectionné'):'',avoid:bank().slice(-16).map(c=>c.q.slice(0,500))};
   const submittedSourceKind=sourceKind;busy=true;generate.disabled=true;notice.textContent='Création d’une nouvelle situation…';
   try{const response=await aiRequest(payload);store.guard();if(response.status==='insufficient'){notice.textContent='Enquête non créée : '+String(response.reason||'source insuffisante');return}if(response.status!=='ready'||!labValidCase(response.case))throw Error('Enquête IA non conforme : aucun résultat enregistré.');
    const c=response.case;if(payload.mode==='targeted'&&!c.techniqueIds.includes(payload.technique)||payload.mode==='cross'&&c.techniqueIds.length<2||payload.mode==='results'&&!c.data.rows.length)throw Error('Enquête hors sujet : aucun résultat enregistré.');
    if(bank().some(old=>labFold(old.q.trim())===labFold(c.q.trim())&&labFold(old.context.trim())===labFold(c.context.trim())))throw Error('Cette enquête existe déjà : aucun doublon enregistré.');
-   unsaved={id:'gen-'+crypto.randomUUID(),mode:payload.mode,level:requestedLevel,sourceTitle:payload.sourceTitle,sourceKind:payload.mode==='course'?submittedSourceKind:'',createdAt:new Date().toISOString(),case:c};savePending();
+   unsaved={id:'gen-'+crypto.randomUUID(),mode:payload.mode,level:requestedLevel,academicLevel:payload.academicLevel,sourceTitle:payload.sourceTitle,sourceKind:payload.mode==='course'?submittedSourceKind:'',createdAt:new Date().toISOString(),case:c};savePending();
   }catch(e){notice.textContent=e?.message||'Génération indisponible.'}finally{busy=false;generate.disabled=!!unsaved}
  },'lab-main-action');
  const retry=labLocalButton(panel,'Réessayer l’enregistrement (sans IA)',savePending,'secondary');retry.hidden=true;
- function sync(){techniqueBox.hidden=kind.value!=='targeted';courseBox.hidden=kind.value!=='course';if(kind.value==='course')void loadChapters();let rec='L3';try{rec=store.recommended()}catch{}suggestion.textContent=level.value==='auto'?'Niveau proposé : '+LAB_LEVELS.find(([id])=>id===rec)[1]+' (heuristique sur les trois à cinq dernières corrections de raisonnement, sinon L3).':''}
- kind.onchange=()=>{consent.checked=false;sync()};level.onchange=sync;sync();
+ function sync(){techniqueBox.hidden=kind.value!=='targeted';courseBox.hidden=kind.value!=='course';if(kind.value==='course')void loadChapters();let rec='L3';if(level.value==='auto')try{rec=store.recommended(academic.value)}catch{}suggestion.textContent=level.value==='auto'?'Difficulté proposée : '+labDifficultyLabel(rec)+' · '+labAcademicLabel(academic.value)+' (selon les dernières corrections de ce niveau, standard si historique insuffisant).':''}
+ kind.onchange=()=>{consent.checked=false;sync()};academic.onchange=()=>{try{store.setStudyLevel(academic.value)}catch(e){notice.textContent='Préférence non enregistrée : '+e.message}consent.checked=false;sync()};level.onchange=()=>{consent.checked=false;sync()};sync();
  return {openCourse:async jump=>{panel.hidden=false;toggle.setAttribute('aria-expanded','true');kind.value='course';focus.value=jump.focus||'';techniqueBox.hidden=true;courseBox.hidden=false;consent.checked=false;await loadChapters(jump.courseId)}};
 }
 
@@ -2582,7 +2601,7 @@ function labCasesView(host,go){
  function stateFor(id){if(!states.has(id)){try{states.set(id,store.get(id))}catch(e){notice.textContent=e.message;states.set(id,labEmptyState())}}return states.get(id)}
  function persist(id,s){try{s.updatedAt=new Date().toISOString();store.save(id,s);notice.textContent='Brouillon et suivi enregistrés sur cet appareil.';resume.hidden=false;return true}catch(e){notice.textContent='Non enregistré : '+e.message;return false}}
  function lastCase(){return bank().filter(c=>{const s=stateFor(c.id);return s.draft||s.dialogue.length||s.checked||s.review||s.feedback}).sort((a,b)=>stateFor(b.id).updatedAt.localeCompare(stateFor(a.id).updatedAt))[0]}
- function drawBank(){bankCards.replaceChildren();for(const [i,c] of poolNow().entries()){const st=stateFor(c.id),tile=labLocalButton(bankCards,'',()=>{index=i;bankPanel.hidden=true;bankToggle.setAttribute('aria-expanded','false');draw()},'lab-bank-card');el('strong',c.mode==='surprise'?'Enquête surprise':c.name,tile);el('span',c.mode==='surprise'?'Identifier la méthode':c.title,tile);el('small',st.review||st.checked?'Réponse corrigée':st.draft||st.dialogue.length?'En cours':c.generated?'Générée par IA':'Prête à l’emploi',tile)}}
+ function drawBank(){bankCards.replaceChildren();for(const [i,c] of poolNow().entries()){const st=stateFor(c.id),tile=labLocalButton(bankCards,'',()=>{index=i;bankPanel.hidden=true;bankToggle.setAttribute('aria-expanded','false');draw()},'lab-bank-card');el('strong',c.mode==='surprise'?'Enquête surprise':c.name,tile);el('span',c.mode==='surprise'?'Identifier la méthode':c.title,tile);el('small',(c.generated?labAcademicLabel(labCaseAcademic(c))+' · ':'')+(st.review||st.checked?'Réponse corrigée':st.draft||st.dialogue.length?'En cours':c.generated?'Générée par IA':'Prête à l’emploi'),tile)}}
 
  const needsReview=m=>{const s=stateFor(m.id),a=s.attempts.at(-1);return !!(a&&!(a.logic==='solid'&&a.conclusion==='solid')||!a&&s.checked&&s.answer!==m.correct)};
  const poolNow=()=>bank().filter(m=>(!scope.value||m.mode!=='surprise'&&(m.techniqueIds||[m.techniqueId]).includes(scope.value))&&(filter.value==='all'||filter.value==='starter'&&!m.generated||filter.value==='generated'&&m.generated||filter.value==='review'&&needsReview(m)));
@@ -2597,7 +2616,7 @@ function labCasesView(host,go){
   const box=el('article',null,content);box.className='lab-case-card';
   const meta=el('div',null,box);meta.className='lab-case-meta';el('strong',surprise&&!disclosed?'Enquête surprise':m.name,meta);el('small','Cas '+(index+1)+' sur '+pool.length,meta);
   el('p',surprise&&!disclosed?'Identifier et justifier la méthode':m.title,box).className='lab-case-kind';
-  if(m.generated){const origin=el('small','Cas fictif généré par IA · '+LAB_LEVELS.find(([id])=>id===m.level)[1]+(m.sourceTitle?' · Inspiré de : '+m.sourceTitle+' · mesures fictives':''),box);origin.className='lab-case-ai-note'}
+  if(m.generated){const origin=el('small','Cas fictif généré par IA · '+labAcademicLabel(labCaseAcademic(m))+' · '+labDifficultyLabel(m.level)+(m.sourceTitle?' · Inspiré de : '+m.sourceTitle+' · mesures fictives':''),box);origin.className='lab-case-ai-note'}
   const context=el('div',null,box);context.className='lab-case-context';el('p',r.context,context);labCaseData(box,r.data);
   el('h3',m.q,box);if(surprise)el('p','Identifie la technique utilisée et justifie ton choix, puis interprète les résultats.',box).className='lab-case-task';
   function stayOnCase(){if(filter.value==='review'&&!needsReview(m)){filter.value='all';index=Math.max(0,poolNow().findIndex(c=>c.id===m.id))}}
@@ -2620,8 +2639,8 @@ function labCasesView(host,go){
     if(pending||pendingSaves.has(m.id)||!input.value.trim())return;
     s.draft=input.value;const submitted=s.draft.trim();pending=true;s.error='';if(!persist(m.id,s)){pending=false;return}draw();
     try{
-     if(betaCapabilities.has('lab-cases-v1')||hint){
-      const d=await aiRequest({action:'lab_coach',mode:hint?'hint':'review',context:r.context+(r.data?.rows.length?'\nDonnées : '+JSON.stringify(r.data):''),question:(m.q+' '+r.prompt+(surprise?' Identifie et justifie la technique.':'')).slice(0,1000),expected:r.criteria,answer:submitted,history:s.history.slice(-3)});
+     if(betaCapabilities.has('lab-cases-v1')||hint||labCaseAcademic(m)!=='L3'){
+      const d=await aiRequest({action:'lab_coach',mode:hint?'hint':'review',academicLevel:labCaseAcademic(m),level:m.level||'L3',context:r.context+(r.data?.rows.length?'\nDonnées : '+JSON.stringify(r.data):''),question:(m.q+' '+r.prompt+(surprise?' Identifie et justifie la technique.':'')).slice(0,1000),expected:r.criteria,answer:submitted,history:s.history.slice(-3)});
       store.guard();const v=d?.coaching;if(!labValidCoach(v,hint))throw Error('Retour IA non conforme.');
       if(states.get(m.id)===s&&s.draft.trim()===submitted){
        const turn={kind:hint?'hint':'review',answer:submitted,feedback:v.feedback,nextQuestion:v.nextQuestion,logic:v.logic,conclusion:v.conclusion,at:new Date().toISOString()};
