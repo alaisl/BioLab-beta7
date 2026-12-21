@@ -2015,14 +2015,246 @@ function linkedStatsPanel(root,source){
  button(panel,'Calculer',()=>{output.replaceChildren();try{if(isPaired()&&importedStats)throw Error('Des données importées sont présentes. Efface les groupes puis ressaisis les paires vérifiées avant ce test.');const a=parse(input.value),r=linkedDescriptive(a),fmt=x=>x.toLocaleString('fr-FR',{maximumSignificantDigits:7}),interval=x=>'['+x.map(fmt).join(' ; ')+']';for(const [label,key] of [['Effectif','n'],['Moyenne','mean'],['Médiane','median'],['Variance échantillonnale (n−1)','variance'],['Écart-type (SD)','sd'],['Erreur standard (SEM)','sem'],['Minimum','min'],['Maximum','max']])el('p',label+' : '+fmt(r[key]),output);el('p','IC 95 % de la moyenne A : '+interval(linkedCI(r)),output);if(['mann','wilcoxon','kruskal','friedman'].includes(mode.value)){const multi=['kruskal','friedman'].includes(mode.value),groups=[a,parse(inputB.value),...(multi?more.value.trim().split(/\n/).filter(x=>x.trim()).map(parse):[])];if(multi&&(groups.length<3||groups.length>10))throw Error('Entre 3 et 10 groupes.');const q=linkedNonparam(groups,mode.value);linkedStatsGraph(output,groups,['wilcoxon','friedman'].includes(mode.value));el('p',q.label+' = '+fmt(q.stat)+' ; p bilatérale ou globale = '+fmt(q.p)+(q.df?' ; ddl = '+q.df:''),output);el('small',q.warning+' Indépendance des unités expérimentales ; Wilcoxon signé suppose des différences symétriques. Les tests de rangs ne testent pas généralement une différence de moyennes ou de médianes. Hypothèses non vérifiées.',output);return;}if(mode.value==='anova'){const groups=[a,parse(inputB.value),...more.value.trim().split(/\n/).filter(x=>x.trim()).map(parse)],q=linkedAnova(groups);linkedStatsGraph(output,groups,false);groups.forEach((g,i)=>{const d=linkedDescriptive(g);el('p','Groupe '+String.fromCharCode(65+i)+' : n = '+d.n+' ; moyenne = '+fmt(d.mean)+' ; SD = '+fmt(d.sd),output);});el('p','F('+q.df1+', '+q.df2+') = '+fmt(q.F)+' ; p = '+fmt(q.p),output);el('p','η² = '+fmt(q.eta)+' ; ω² (estimation brute) = '+fmt(q.omega),output);el('p','Comparaisons exploratoires de Welch avec correction de Holm (toutes les paires)',output);for(const x of q.pairs){el('p',String.fromCharCode(65+x.i)+' − '+String.fromCharCode(65+x.j)+' : '+(x.p===null?x.error:'p ajustée = '+fmt(x.holm)+(x.effect?' ; d = '+fmt(x.effect.d)+' ; g = '+fmt(x.effect.g):'')),output);}el('small','ANOVA classique : indépendance, normalité approximative des résidus et variances égales. Welch-Holm est une analyse distincte ; hypothèses non vérifiées. Les tailles d’effet utilisent un écart-type combiné.',output);return;}if(mode.value!=='desc'){const b=parse(inputB.value),B=linkedDescriptive(b),q=linkedCompare(a,b,mode.value);linkedStatsGraph(output,[a,b],mode.value==='paired');el('p','Groupe B : n = '+B.n+' ; moyenne = '+fmt(B.mean)+' ; SD = '+fmt(B.sd),output);el('p','Différence A − B : '+fmt(q.diff)+' ; IC 95 % : '+interval(q.ci),output);el('p','t = '+fmt(q.t)+' ; ddl = '+fmt(q.df)+' ; p bilatérale = '+(q.p===0?'sous la précision numérique':fmt(q.p)),output);if(mode.value!=='paired'){const e=linkedEffect(a,b);if(e)el('p','Cohen d = '+fmt(e.d)+' ; Hedges g = '+fmt(e.g)+' (écart-type combiné)',output);}el('p',q.p<.05?'Différence statistiquement significative au seuil de 5 % sous les hypothèses du test.':'Différence non significative au seuil de 5 % ; cela ne prouve pas l’égalité.',output);}if(mode.value==='desc')linkedStatsGraph(output,[a],false);el('small','IC et tests t : indépendance des unités expérimentales, normalité approximative des observations (ou des différences appariées), absence de valeurs aberrantes majeures ; Student indépendant suppose des variances égales. Hypothèses non vérifiées automatiquement. Pas de correction pour comparaisons multiples. Significativité ≠ pertinence biologique.',output);}catch(e){el('p',e.message,output);}});
 }
 
+// Laboratory starter library: authored educational reference, not generated from the user's courses.
+// Each entry distinguishes measured quantity, interpretation and constraints.
+const LAB_METHODS=[
+ {id:'wb',name:'Western blot',family:'Protéines',tag:'Détecter et distinguer',summary:'Identifier une protéine dans un mélange et estimer son abondance relative.',
+ principle:'Séparer les protéines par électrophorèse (souvent SDS-PAGE), les transférer sur une membrane et révéler une cible grâce à des anticorps.',
+ measures:'Signal d’une ou plusieurs bandes et masse moléculaire apparente (kDa). La densitométrie donne une intensité, pas directement une masse.',
+ when:'Vérifier la présence d’une protéine, comparer son signal entre conditions, rechercher des formes de tailles différentes.',
+ result:'Bandes à des positions et intensités variables. Comparer les signaux normalisés plutôt que la seule noirceur des bandes.',
+ workflow:'Séparation → transfert → détection immunologique → acquisition non saturée → normalisation et comparaison.',
+ controls:'Marqueur de taille, contrôle positif/négatif adapté, contrôle de charge stable ou protéines totales ; vérifier le transfert et la gamme linéaire.',
+ limits:'Une bande à la taille attendue ne suffit pas à établir l’identité. Le rapport d’intensités ne représente pas un rapport de masses. Les réplicats et un test approprié sont nécessaires pour une conclusion statistique.',
+ alternate:'ELISA quantifie une cible avec un étalonnage adapté mais ne renseigne généralement pas sur sa taille. Un dosage d’activité mesure une fonction, pas la seule abondance.',
+ links:['elisa','enzyme'],tool:'stats',
+ source:['Thermo Fisher · comparaison Western blot/ELISA','https://www.thermofisher.com/blog/life-in-the-lab/western-blot-or-elisa/'],
+ q:'Après traitement, le signal de P passe de 800 à 1200 et le contrôle de charge de 400 à 600. Que conclure ?',
+ answers:['La quantité de P augmente nécessairement de 50 %.','Le signal normalisé reste identique, sous les hypothèses de normalisation.','Le traitement a prouvé une activation de P.'],correct:1,
+ feedback:'800/400 = 2 et 1200/600 = 2. Le signal relatif reste identique. Une différence de charge ou de transfert est compatible avec les données, mais non démontrée par elles seules.'},
+ {id:'elisa',name:'ELISA',family:'Protéines',tag:'Quantifier une cible',summary:'Mesurer une protéine ou un antigène reconnaissable par des anticorps.',
+ principle:'Une interaction antigène-anticorps spécifique est couplée à un signal, souvent enzymatique, mesuré dans des puits.',
+ measures:'Signal optique ou autre signal de lecture ; concentration estimée via une courbe d’étalonnage adaptée au format de l’essai.',
+ when:'Comparer la concentration d’une cible dans de nombreux échantillons, par exemple une protéine sécrétée.',
+ result:'Une gamme de standards et des signaux échantillons. Convertir les valeurs dans la gamme valide et tenir compte des dilutions.',
+ workflow:'Capture/détection selon le format → signal → étalonnage → estimation de la concentration.',
+ controls:'Blanc, standards, contrôles positifs/négatifs, vérification de la gamme et des effets de matrice.',
+ limits:'Pas d’information habituelle sur la masse moléculaire apparente ou la localisation cellulaire. Spécificité des anticorps, saturation et matrice peuvent biaiser le résultat.',
+ alternate:'Western blot si l’on doit distinguer des formes de tailles différentes. Cytométrie si la distribution du signal entre cellules est essentielle.',
+ links:['wb','flow'],tool:'bio',
+ source:['Thermo Fisher · comparaison Western blot/ELISA','https://www.thermofisher.com/blog/life-in-the-lab/western-blot-or-elisa/'],
+ q:'Tu souhaites comparer la concentration d’une cytokine sécrétée dans une série de surnageants. Quel intérêt a l’ELISA ?',
+ answers:['Il peut estimer la concentration de la cible avec un étalonnage adapté.','Il mesure directement la taille de chaque protéine.','Il détermine quelles cellules sécrètent la cytokine individuellement.'],correct:0,
+ feedback:'Le format quantitatif et la courbe de standards permettent une estimation de concentration ; la mesure est globale pour chaque échantillon.'},
+ {id:'flow',name:'Cytométrie en flux',family:'Cellules',tag:'Analyser cellule par cellule',summary:'Mesurer la distribution de marqueurs dans une population cellulaire.',
+ principle:'Faire passer des particules ou cellules individuellement devant des lasers et enregistrer diffusion lumineuse et fluorescence.',
+ measures:'Signaux par événement, proportions de sous-populations définies par des portes (gating), distributions d’intensité.',
+ when:'Distinguer les cellules CD3+ ou CD69+, comparer des sous-populations, identifier une hétérogénéité masquée par une moyenne.',
+ result:'Histogrammes et nuages de points : lire axes, portes, dénominateurs et distributions avant de conclure.',
+ workflow:'Préparer les événements → détecter les signaux → contrôler la qualité → établir les portes → comparer les populations.',
+ controls:'Non marqué, viabilité, contrôles de compensation monocouleur et FMO si nécessaires au panel ; exclure les débris/doublets selon le contexte.',
+ limits:'Un pourcentage dépend de la porte et de sa population de référence ; une intensité relative n’est pas automatiquement un nombre de molécules. Pas de suivi individuel entre deux échantillons indépendants.',
+ alternate:'Western blot et ELISA mesurent essentiellement un signal agrégé ; ils ne remplacent pas la lecture événement par événement.',
+ links:['wb','elisa'],tool:'stats',
+ source:['UTHealth · recommandations de cytométrie','https://med.uth.edu/imm/flow-cytometry-services/protocols-and-guidelines/'],
+ q:'90 % des événements sont CD3+, et 50 % de tous les événements sont CD3+ CD69+. Quelle fraction des CD3+ exprime CD69 ?',
+ answers:['50 %','90 %','Environ 55,6 %'],correct:2,
+ feedback:'Le dénominateur est la population CD3+ : 50/90 × 100 = 55,6 %. 50 % se rapporte à tous les événements.'},
+ {id:'bradford',name:'Dosage Bradford',family:'Protéines',tag:'Quantifier les protéines totales',summary:'Estimer la concentration massique globale en protéines.',
+ principle:'La liaison du colorant Coomassie aux protéines modifie son spectre d’absorption ; comparer le signal à une gamme de standards.',
+ measures:'Absorbance (sans unité), puis concentration massique estimée (mg/mL) après étalonnage et correction de dilution.',
+ when:'Normaliser des dépôts, connaître la masse protéique d’un extrait, calculer une activité spécifique.',
+ result:'Courbe d’étalonnage et concentration estimée dans la gamme valide de l’essai.',
+ workflow:'Standards et blanc → réaction colorimétrique → lecture → interpolation et facteur de dilution.',
+ controls:'Blanc de matrice, standards compatibles, réplicats et vérification de la gamme.',
+ limits:'Le rendement de coloration varie selon la composition des protéines. Des détergents ou d’autres constituants peuvent interférer. Pas d’identification de la protéine d’intérêt.',
+ alternate:'Le BCA estime aussi les protéines totales mais présente d’autres interférences. Le choix dépend du tampon, de la gamme et de l’échantillon.',
+ links:['bca','enzyme'],tool:'exp',
+ source:['Bio-Rad · principe du Bradford','https://www.bio-rad.com/webroot/web/pdf/lsr/literature/LIT33.pdf'],
+ q:'Pour calculer une activité spécifique, quelle donnée le Bradford apporte-t-il ?',
+ answers:['Une vitesse de réaction enzymatique.','La concentration en protéines totales.','La masse moléculaire de l’enzyme.'],correct:1,
+ feedback:'La masse de protéines s’obtient à partir de la concentration massique et du volume correspondant. Il faut mesurer séparément l’activité enzymatique.'},
+ {id:'bca',name:'Dosage BCA',family:'Protéines',tag:'Quantifier les protéines totales',summary:'Estimer les protéines totales par une réaction colorimétrique au cuivre.',
+ principle:'Les protéines réduisent Cu²⁺ en Cu⁺ en milieu alcalin ; un complexe coloré du Cu⁺ avec le BCA permet d’estimer la quantité de protéines.',
+ measures:'Absorbance, puis concentration massique de protéines via une gamme étalon compatible.',
+ when:'Mesurer les protéines totales, notamment pour préparer une normalisation, lorsque le tampon est compatible avec le dosage.',
+ result:'Signal comparé à des standards ; concentration et masse après prise en compte du volume et de la dilution.',
+ workflow:'Standards et blanc → réaction au cuivre → lecture colorimétrique → estimation de concentration.',
+ controls:'Blanc contenant le même tampon, standards, réplicats, contrôle de gamme et compatibilité des constituants.',
+ limits:'Les réducteurs et les chélateurs du cuivre peuvent interférer. Le signal dépend aussi de la composition protéique. Ne mesure ni une cible spécifique ni une activité.',
+ alternate:'Bradford en cas de compatibilité différente de matrice. Vérifier la tolérance exacte des réactifs pour chaque essai plutôt que choisir systématiquement le BCA.',
+ links:['bradford','enzyme'],tool:'exp',
+ source:['Thermo Fisher · principe du BCA et interférences','https://www.thermofisher.com/us/en/home/life-science/protein-biology/protein-assays-analysis/protein-assays/bca-protein-assays.html'],
+ q:'Ton tampon contient un agent réducteur. Que faire avant de sélectionner un dosage BCA ?',
+ answers:['Vérifier la compatibilité et envisager une alternative ou préparation appropriée.','Considérer que tous les tampons sont compatibles.','Interpréter toute hausse de signal comme une hausse de protéines.'],correct:0,
+ feedback:'Un agent réducteur peut contribuer au signal indépendamment des protéines. Le choix de méthode doit tenir compte de la matrice, des gammes et de la formulation du réactif.'},
+ {id:'enzyme',name:'Dosage d’activité enzymatique',family:'Biochimie',tag:'Mesurer une fonction',summary:'Déterminer une vitesse de transformation catalysée par une enzyme.',
+ principle:'Suivre la disparition d’un substrat ou l’apparition d’un produit au cours du temps, directement ou via un signal couplé.',
+ measures:'Vitesse initiale (par exemple µmol/min), activité en U ; activité spécifique U/mg après mesure indépendante de la masse protéique.',
+ when:'Tester la fonctionnalité d’une enzyme purifiée, suivre une purification ou comparer ses activités dans des conditions définies.',
+ result:'Courbe signal-temps et pente initiale convertie en vitesse. Avec plusieurs concentrations de substrat, ajustement cinétique si les hypothèses sont satisfaites.',
+ workflow:'Définir les conditions → mesurer une portion initiale linéaire → convertir le signal → calculer activité et, si possible, activité spécifique.',
+ controls:'Blanc sans activité enzymatique, contrôle de signal de fond et de linéarité ; mêmes conditions de pH, température et substrat pour comparer.',
+ limits:'L’abondance de protéine ne garantit pas sa fonctionnalité. Une activité spécifique dépend des conditions de mesure ; sans masse protéique, elle ne peut pas être calculée numériquement.',
+ alternate:'Western blot renseigne sur la présence/abondance relative, Bradford ou BCA sur la masse totale. Ces mesures complètent le dosage d’activité.',
+ links:['wb','bradford','bca'],tool:'exp',
+ source:['Revue · Expression of enzyme activity','https://pmc.ncbi.nlm.nih.gov/articles/PMC6152246/'],
+ q:'Une préparation a une activité de 0,25 U dans 50 µL d’extrait. Il manque la concentration protéique. Que peut-on calculer ?',
+ answers:['L’activité spécifique vaut 5 U/mg.','Aucun résultat n’est calculable.','L’activité volumique de l’extrait (5 U/mL), mais pas l’activité spécifique.'],correct:2,
+ feedback:'50 µL = 0,050 mL, donc 0,25/0,050 = 5 U/mL. Pour obtenir U/mg, il manque la masse de protéines correspondant au volume d’extrait.'},
+ {id:'qpcr',name:'RT-qPCR',family:'Acides nucléiques',tag:'Quantifier des ARN',summary:'Estimer l’abondance d’un ARN cible après conversion en ADN complémentaire.',
+ principle:'Convertir l’ARN en ADNc par transcription inverse, puis suivre l’amplification spécifique de l’ADNc par fluorescence en temps réel.',
+ measures:'Courbe d’amplification et Cq (cycle de quantification), permettant une estimation relative ou absolue avec une stratégie validée.',
+ when:'Comparer le niveau d’un transcrit entre conditions ou vérifier si une expression génique varie.',
+ result:'Courbes d’amplification ; un Cq plus faible peut correspondre à davantage de matrice initiale si les conditions et l’efficacité sont comparables.',
+ workflow:'ARN et qualité → transcription inverse → amplification et fluorescence → contrôle du signal → stratégie de quantification.',
+ controls:'Contrôle sans matrice, contrôle sans transcription inverse si pertinent, spécificité, efficacité et gènes de référence validés en quantification relative.',
+ limits:'ARN ≠ protéine ≠ activité. Les comparaisons de Cq nécessitent une normalisation et une efficacité appropriées, et ne prouvent pas à elles seules une causalité.',
+ alternate:'Western blot ou ELISA si la question porte sur la protéine ; mesure d’activité si elle porte sur la fonction.',
+ links:['wb','elisa','enzyme'],tool:'stats',
+ source:['Thermo Fisher · principes de la RT-qPCR','https://www.thermofisher.com/us/en/home/brands/thermo-scientific/molecular-biology-learning-center/molecular-biology-resource-library/spotlight-articles/basic-principles-rt-qpcr.html'],
+ q:'Le niveau d’ARNm d’une enzyme double après traitement. Peut-on affirmer que son activité double ?',
+ answers:['Oui, l’activité est proportionnelle à l’ARNm dans tous les cas.','Non ; il faut mesurer la protéine et/ou son activité selon la question.','Oui, si la p-value est inférieure à 0,05.'],correct:1,
+ feedback:'La traduction, la stabilité de la protéine, ses modifications et les conditions biochimiques peuvent dissocier ARN, protéine et activité.'}
+];
+const LAB_GOALS=[
+ {name:'Détecter une protéine et sa taille apparente',a:'wb',b:'elisa',why:'Le Western blot conserve l’information de migration. L’ELISA est surtout utile pour une concentration si l’essai est étalonné.'},
+ {name:'Quantifier une protéine sécrétée',a:'elisa',b:'wb',why:'Un ELISA quantitatif adapté facilite les comparaisons de concentrations. Le Western blot est complémentaire si la taille ou les formes importent.'},
+ {name:'Distinguer des sous-populations de cellules',a:'flow',b:'elisa',why:'Il faut une mesure par cellule ; le signal global de l’ELISA ne décrit pas la distribution entre cellules.'},
+ {name:'Doser la quantité totale de protéines',a:'bradford',b:'bca',why:'Les deux stratégies estiment les protéines totales. Le choix dépend notamment des interférences du tampon, de la gamme et du type d’échantillon.'},
+ {name:'Vérifier la fonctionnalité d’une enzyme purifiée',a:'enzyme',b:'wb',why:'Une mesure de vitesse teste la fonction dans les conditions définies ; le Western blot renseigne sur la protéine mais pas directement sur sa fonction.'},
+ {name:'Mesurer les variations d’expression d’un transcrit',a:'qpcr',b:'wb',why:'La RT-qPCR cible l’ARN via l’ADNc. Le Western blot évalue un autre niveau d’expression : la protéine.'}
+];
+const labMethod=id=>LAB_METHODS.find(m=>m.id===id);
+const labFold=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function labLocalButton(parent,label,fn,cls=''){
+ const b=el('button',label,parent);b.type='button';b.className=cls;b.addEventListener('click',fn);return b;
+}
+function labGlyph(parent,kind){
+ const icon=el('span',null,parent);icon.className='lab-icon';icon.setAttribute('aria-hidden','true');
+ const paths={methods:'<path d="M8 3h4v5H8zM10 8v3l3 3m-7 6h13M6 17c0 2 2 3 4 3h4m-1-6a5 5 0 0 0 5-5M4 13h8m-1-9 4 4"/>',compare:'<path d="M4 5h16M4 19h16M9 5v14M15 5v14M4 12h16"/>',tools:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8m-8 5h2m4 0h2m-8 4h2m4 0h2"/>',cases:'<path d="M9 3h6m-5 0v7L4 19a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3M7 15h10m-7 3h3"/>',arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>'};
+ icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+paths[kind]+'</svg>';
+}
+function labMethodsView(host,go){
+ const list=el('div',null,host),detail=el('div',null,host);detail.hidden=true;
+ const filters=el('div',null,list);filters.className='lab-filters';
+ const label=el('label','Rechercher une technique',filters),search=el('input',null,filters);search.type='search';search.placeholder='Western blot, activité, cytométrie…';search.setAttribute('aria-label',label.textContent);
+ const family=pick(filters,'Domaine',[['','Tous les domaines'],...Array.from(new Set(LAB_METHODS.map(m=>m.family))).map(x=>[x,x])]);family.setAttribute('aria-label','Domaine');
+ const grid=el('div',null,list);grid.className='lab-method-grid';const empty=el('p',null,list);empty.setAttribute('role','status');
+ function showList(){list.hidden=false;detail.hidden=true;search.focus({preventScroll:true});list.scrollIntoView({block:'start'});}
+ function showMethod(id){
+  const m=labMethod(id);if(!m)return;list.hidden=true;detail.hidden=false;detail.replaceChildren();
+  labLocalButton(detail,'← Toutes les techniques',showList,'secondary compact');
+  const header=el('header',null,detail);header.className='lab-method-heading';el('small',m.family+' · '+m.tag,header);el('h3',m.name,header);el('p',m.summary,header);
+  for(const [title,content] of [['Principe',m.principle],['Ce que l’on mesure réellement',m.measures],['Quand la choisir ?',m.when],['Résultats attendus',m.result],['Démarche générale',m.workflow],['Contrôles essentiels',m.controls],['Limites et pièges',m.limits],['Alternatives et complémentarité',m.alternate]]){
+   const section=el('article',null,detail);section.className='lab-fact';el('h4',title,section);el('p',content,section);
+  }
+  const actions=el('div',null,detail);actions.className='lab-related-actions';
+  labLocalButton(actions,'Comparer avec '+labMethod(m.links[0]).name,()=>go('compare',{a:m.id,b:m.links[0]}),'secondary');
+  labLocalButton(actions,'M’entraîner sur cette technique',()=>go('cases',{id:m.id}),'lab-main-action');
+  labLocalButton(actions,'Outils de calcul liés',()=>go('tools',{id:m.tool}),'secondary');
+  const sources=el('details',null,detail);el('summary','Source et portée pédagogique',sources);el('p','Repères généraux de BioLab, à adapter au cours et au protocole effectivement utilisé. Pas un protocole opératoire validé.',sources);
+  const a=el('a',m.source[0],sources);a.href=m.source[1];a.target='_blank';a.rel='noopener noreferrer';
+  const title=header.querySelector('h3');title.tabIndex=-1;title.focus({preventScroll:true});detail.scrollIntoView({block:'start'});
+ }
+ function draw(){
+  grid.replaceChildren();let matches=LAB_METHODS.filter(m=>(!family.value||m.family===family.value)&&labFold([m.name,m.family,m.tag,m.summary,m.when].join(' ')).includes(labFold(search.value.trim())));
+  empty.textContent=matches.length?'':'Aucune technique trouvée. Essaie un autre terme.';
+  for(const m of matches){const b=labLocalButton(grid,'',()=>showMethod(m.id),'lab-method-card');el('small',m.family,b);el('strong',m.name,b);el('span',m.summary,b);}
+ }
+ search.oninput=draw;family.onchange=draw;draw();return {showMethod,showList};
+}
+function labCompareView(host,go){
+ const goal=pick(host,'Partir d’une question expérimentale (facultatif)',[['','Choisir librement'],...LAB_GOALS.map((g,i)=>[String(i),g.name])]);goal.setAttribute('aria-label','Objectif expérimental');
+ const hint=el('p',null,host);hint.className='lab-decision';hint.setAttribute('role','status');
+ const selectors=el('div',null,host);selectors.className='lab-pair';
+ const opts=LAB_METHODS.map(m=>[m.id,m.name]);
+ const a=pick(el('div',null,selectors),'Technique A',opts),b=pick(el('div',null,selectors),'Technique B',opts);
+ a.setAttribute('aria-label','Technique A');b.setAttribute('aria-label','Technique B');a.value='wb';b.value='elisa';
+ const output=el('div',null,host);
+ function draw(){
+  output.replaceChildren();const x=labMethod(a.value),y=labMethod(b.value);hint.textContent=goal.value!==''?LAB_GOALS[Number(goal.value)].why:'';
+  hint.hidden=!hint.textContent;
+  if(!x||!y)return;if(x.id===y.id){el('p','Sélectionne deux techniques différentes pour comparer leurs usages.',output);return;}
+  const headings=el('div',null,output);headings.className='lab-pair lab-compare-head';
+  for(const m of [x,y]){const card=el('div',null,headings);el('h3',m.name,card);labLocalButton(card,'Voir la fiche',()=>go('methods',{id:m.id}),'secondary compact')}
+  for(const [name,key] of [['Principe','principle'],['Mesure réelle','measures'],['Quand la choisir','when'],['Résultat attendu','result'],['Contrôles','controls'],['Limites','limits'],['Alternatives','alternate']]){
+   const row=el('article',null,output);row.className='lab-compare-row';el('h4',name,row);const pair=el('div',null,row);pair.className='lab-pair';el('p',x[key],pair);el('p',y[key],pair);
+  }
+ }
+ for(const s of [a,b])s.onchange=()=>{goal.value='';draw()};
+ goal.onchange=()=>{if(goal.value!==''){const g=LAB_GOALS[Number(goal.value)];a.value=g.a;b.value=g.b;}draw()};
+ draw();return {setPair:(x,y)=>{if(labMethod(x)&&labMethod(y)){goal.value='';a.value=x;b.value=y;draw()}}};
+}
+function labCasesView(host,go){
+ const scope=pick(host,'Choisir une technique',[['','Toutes les techniques'],...LAB_METHODS.map(m=>[m.id,m.name])]);
+ scope.setAttribute('aria-label','Choisir une technique');const content=el('div',null,host);let index=0,answer=null,checked=false;
+ function draw(){
+  const pool=scope.value?LAB_METHODS.filter(m=>m.id===scope.value):LAB_METHODS;
+  if(!pool.length)return;const m=pool[index%pool.length];content.replaceChildren();
+  const box=el('article',null,content);box.className='lab-case-card';
+  el('small',scope.value?m.name:'Cas '+(index+1)+' sur '+pool.length,box);
+  el('h3',m.q,box);
+  const group=el('div',null,box);group.className='lab-answer-options';group.setAttribute('role','group');group.setAttribute('aria-label','Réponses proposées');
+  const choices=m.answers.map((text,i)=>{
+   const btn=labLocalButton(group,text,()=>{answer=i;for(let j=0;j<choices.length;j++)choices[j].setAttribute('aria-pressed',String(j===i));validate.disabled=false;},'lab-answer');btn.disabled=checked;btn.setAttribute('aria-pressed',String(answer===i));return btn;
+  });
+  const result=el('div',null,box);result.setAttribute('aria-live','polite');
+  const validate=labLocalButton(box,'Vérifier ma réponse',()=>{if(answer===null)return;checked=true;draw()},'lab-main-action');validate.disabled=answer===null||checked;validate.hidden=checked;
+  if(checked){result.className='lab-case-feedback '+(answer===m.correct?'is-correct':'is-review');el('strong',answer===m.correct?'✓ Bien raisonné !':'À retravailler',result);el('p',m.feedback,result);choices[m.correct].classList.add('correct-option');if(answer!==m.correct)choices[answer].classList.add('wrong-option');labLocalButton(result,'Revoir la technique',()=>go('methods',{id:m.id}),'secondary');labLocalButton(box,pool.length===1?'Refaire la question':index===pool.length-1?'Recommencer les cas':'Question suivante',()=>{index=(index+1)%pool.length;answer=null;checked=false;draw()},'lab-main-action');}
+ }
+ scope.onchange=()=>{index=0;answer=null;checked=false;draw()};draw();
+ return {setScope:id=>{if(labMethod(id)){scope.value=id;scope.onchange()}}};
+}
 function laboratory(root){
- root.classList.add('lab-workspace');el('p','Calcule, expérimente, analyse — sans document obligatoire.',root);
+ root.classList.add('lab-workspace','lab-v610');
+ const home=el('div',null,root);home.className='lab-home';home.tabIndex=-1;
+ const intro=el('div',null,home);intro.className='lab-welcome';el('p','Comprends ce que tu mesures, choisis ta méthode et interprète tes résultats.',intro);
+ const cards=el('div',null,home);cards.className='lab-home-grid';
+ const screen=el('div',null,root);screen.className='lab-screen';screen.hidden=true;
+ const crumb=el('div',null,screen);crumb.className='lab-crumb';
+ labLocalButton(crumb,'← Laboratoire',()=>go('home'),'secondary compact');
+ const heading=el('h2',null,screen);heading.className='lab-screen-title';heading.tabIndex=-1;
+ const items=[
+  ['methods','Les techniques','Principes, résultats, contrôles et limites',LAB_METHODS.length+' fiches'],
+  ['compare','Choisir une méthode','Compare les mesures et choisis selon ton objectif',''],
+  ['tools','Mes outils de labo','Statistiques, calculs expérimentaux et graphiques','Sans IA'],
+  ['cases','Enquêtes scientifiques','Des situations pour vérifier ton raisonnement',LAB_METHODS.length+' cas']
+ ];
+ const views={},controllers={};
+ for(const [id,title,desc,meta] of items){
+  const card=labLocalButton(cards,'',()=>go(id),'lab-home-card lab-'+id);labGlyph(card,id);
+  const body=el('span',null,card);body.className='lab-home-card-body';el('strong',title,body);el('span',desc,body);
+  if(meta){const note=el('small',meta,body);note.className='lab-card-meta'}
+  const arrow=el('span','→',card);arrow.className='lab-card-arrow';arrow.setAttribute('aria-hidden','true');
+  const view=el('div',null,screen);view.hidden=true;views[id]=view;
+ }
+ function go(id,options={}){
+  if(id==='home'){home.hidden=false;screen.hidden=true;home.focus({preventScroll:true});home.scrollIntoView({block:'start'});return;}
+  if(!views[id])return;home.hidden=true;screen.hidden=false;heading.textContent=items.find(x=>x[0]===id)[1];
+  for(const [key,view] of Object.entries(views))view.hidden=key!==id;
+  if(!controllers[id]){
+   if(id==='methods')controllers[id]=labMethodsView(views[id],go);
+   if(id==='compare')controllers[id]=labCompareView(views[id],go);
+   if(id==='tools')controllers[id]=labCalculators(views[id]);
+   if(id==='cases')controllers[id]=labCasesView(views[id],go);
+  }
+  if(id==='methods'&&options.id)controllers[id].showMethod(options.id);
+  if(id==='compare'&&options.a)controllers[id].setPair(options.a,options.b);
+  if(id==='tools'&&options.id)controllers[id].select(options.id);
+  if(id==='cases'&&options.id)controllers[id].setScope(options.id);
+  heading.focus({preventScroll:true});screen.scrollIntoView({block:'start'});
+ }
+}
+
+function labCalculators(root){
  const nav=el('div',null,root);nav.className='lab-choices';const panels=el('div',null,root);
  const sections=[['Statistiques','Comparaison de groupes et graphiques'],['Calculs expérimentaux','Dilutions, solutions, absorbance et activité'],['Biochimie et graphiques','Cinétique, régression et énergie libre']];
- const views=[];for(const [title,desc] of sections){const b=button(nav,title,()=>{for(const v of views){v.panel.hidden=v.button!==b;v.button.classList.toggle('active',v.button===b)}});el('small',desc,b);const panel=el('div',null,panels);views.push({button:b,panel});panel.hidden=views.length!==1;}
- views[0].button.classList.add('active');const source=field(views[0].panel,'PDF facultatif pour extraire des données','file');source.accept='application/pdf';linkedStatsPanel(views[0].panel,source);views[0].panel.querySelector('details').open=true;
+ const ids=['stats','exp','bio'],views=[];function select(id){for(const v of views){const active=v.id===id;v.panel.hidden=!active;v.button.classList.toggle('active',active);v.button.setAttribute('aria-pressed',String(active));}}for(const [title,desc] of sections){const id=ids[views.length];const b=labLocalButton(nav,title,()=>select(id));b.setAttribute('aria-pressed','false');el('small',desc,b);const panel=el('div',null,panels);views.push({id,button:b,panel});panel.hidden=true;}
+ const pdf=el('details',null,views[0].panel);el('summary','Ajouter un PDF (facultatif)',pdf);const source=field(pdf,'PDF pour extraire des données','file');source.accept='application/pdf';linkedStatsPanel(views[0].panel,source);views[0].panel.querySelector('.td-document').open=true;
  experimentalCalculators(views[1].panel);
  const host=views[2].panel;const mode=pick(host,'Outil',[['gibbs','Énergie libre standard de Gibbs'],['eyring','Barrière apparente d’Eyring'],['mmfit','Ajustement Michaelis-Menten'],['linear','Régression linéaire'],['lineweaver','Lineweaver-Burk'],['scatter','Nuage de points']]);const form=el('section',null,host);function draw(){form.replaceChildren();const op=mode.value;const scalar=['gibbs','eyring'].includes(op);const inputs=scalar?[field(form,'Température (K)','number'),field(form,op==='gibbs'?'Constante d’équilibre K (sans dimension)':'Constante de vitesse (s⁻¹)','number')]:[field(form,'Couples x ; y (un par ligne, mêmes unités pour chaque axe)','textarea')];const out=el('div',null,form);for(const n of inputs)n.addEventListener('input',()=>out.replaceChildren());button(form,'Calculer',()=>{out.replaceChildren();if(scalar){const [T,k]=inputs.map(n=>n.valueAsNumber);if(![T,k].every(x=>Number.isFinite(x)&&x>0))throw Error('Valeurs positives requises.');const v=op==='gibbs'?-8.314462618*T*Math.log(k)/1000:8.314462618*T*(Math.log(1.380649e-23)+Math.log(T)-Math.log(6.62607015e-34)-Math.log(k))/1000;if(!Number.isFinite(v))throw Error('Résultat non fini');el('p',v.toPrecision(6)+' kJ/mol',out);if(op==='eyring')el('small','Coefficient de transmission supposé égal à 1.',out);return;}const points=inputs[0].value.trim().split(/\n/).map(l=>l.split(';').map(x=>{if(!x.trim())throw Error('Valeur manquante');return Number(x.trim().replace(',','.'))}));const d={op,args:points,manual:true};if(op==='mmfit'){const r=linkedMichaelisFit(points);el('p','Km = '+r.km.toPrecision(6)+' ; Vmax = '+r.vmax.toPrecision(6)+' (unités saisies)',out);linkedRenderKinetics(out,d);}else{const r=linkedPlotData(d);if(r.fit)el('p','Pente = '+r.fit.slope.toPrecision(6)+' ; ordonnée = '+r.fit.intercept.toPrecision(6),out);if(r.fit?.km!=null)el('p','Km = '+r.fit.km.toPrecision(6)+' ; Vmax = '+r.fit.vmax.toPrecision(6),out);linkedRenderPlot(out,d);}})}mode.onchange=draw;draw();
+ return {select};
 }
 
 function linkedNumericalResults(text){
