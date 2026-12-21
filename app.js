@@ -87,7 +87,7 @@ $('recoveryForm').onsubmit=e=>{e.preventDefault();run(async()=>{await query(db.a
 $('loginForm').onsubmit=e=>{e.preventDefault();const b=e.target.querySelector('button:not([type=button])');b.disabled=true;run(async()=>{try{await query(db.auth.signInWithPassword({email:$('email').value,password:$('password').value}));}finally{b.disabled=false}})};
 $('logout').onclick=()=>run(async()=>{recovery=false;await query(db.auth.signOut());await auth(null)});
 function hubCards(root,items,compact=false){const g=el('div',null,root);g.className='hub-grid'+(compact?' hub-compact':'');for(const [name,desc,glyph] of items){const b=button(g,'',()=>navigate(name));b.className='hub-card';const icon=el('span',null,b);icon.className='hub-icon';icon.setAttribute('aria-hidden','true');const paths={"Fiches de révision": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8\"/>", "Mes explications": "<path d=\"M21 11a7 7 0 0 1-7 7H8l-5 3 1-5a7 7 0 0 1 4-13h6a7 7 0 0 1 7 8Z M8 9h8M8 13h5\"/>", "Schémas": "<rect x=\"9\" y=\"2\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"2\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"16\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"M12 8v4M5 16v-4h14v4\"/>", "Flashcards": "<rect x=\"5\" y=\"6\" width=\"16\" height=\"15\" rx=\"3\"/><path d=\"M17 3H5a3 3 0 0 0-3 3v10M9 11h8M9 15h5\"/>", "Examens": "<rect x=\"5\" y=\"4\" width=\"14\" height=\"18\" rx=\"2\"/><rect x=\"9\" y=\"2\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#deeee6\"/><path d=\"m8 13 3 3 5-6\"/>", "Annales": "<rect x=\"7\" y=\"5\" width=\"14\" height=\"17\" rx=\"2\"/><path d=\"M17 2H5a2 2 0 0 0-2 2v14M11 10h6M11 14h6M11 18h4\"/>", "Mes lacunes": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"5\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/>"};icon.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||'<circle cx="12" cy="12" r="8"/>')+'</svg>';const body=el('span',null,b);el('strong',name,body);el('small',desc,body);el('span','›',b).className='hub-arrow'}}
-async function render(){if(!user||membership?.status!=='approved'||recovery)return;const token=++generation, root=document.createElement('div');$('nav').replaceChildren();for(const p of pages){const b=button($('nav'),'',()=>navigate(p));navGlyph(b,p);const label=el('span',p==='Mes cours'?'Bibliothèque':p,b);label.className='nav-full';const short=el('span',({'Aujourd’hui':'Accueil','Mes cours':'Biblio','Laboratoire':'Labo','Planning':'Agenda','Progression':'Suivi'})[p]||p,b);short.className='nav-short';b.setAttribute('aria-label',label.textContent);if(p===page||(p==='Réviser'&&revisionPages.includes(page))||(p==='Mes cours'&&['Fiches de révision','Mes explications','Schémas'].includes(page))){b.className='active';b.setAttribute('aria-current','page')}}if((navDepth>0||page!=='Aujourd’hui')&&!(page==='Mes cours'&&!chapter)){const back=button(root,'← Retour',internalBack);back.className='secondary compact'}if(page!=='Aujourd’hui'&&page!=='Mes cours')el('h1',page==='Mes cours'?'Bibliothèque':page==='Profil'?'Réglages':page,root);if(page==='Réviser'){el('p','Choisis comment tu veux t’entraîner aujourd’hui.',root);hubCards(root,[['Flashcards','Mémoriser et revoir les cartes difficiles','▤'],['Examens','Créer un nouvel entraînement sur tes cours','✓'],['Annales','Refaire les questions authentiques','▧'],['Mes lacunes','Retravailler tes erreurs et réviser de façon ciblée','◎']])}else if(page==='Fiches de révision'){await revisionIndex(root)}else if(page==='Mes explications'){await explanationIndex(root)}else if(page==='Schémas'){await diagramIndex(root)}else if(page==='Laboratoire'){laboratory(root)}else if(page==='Laboratoires'){const a=el('section',null,root);el('h2','Connexion IA',a);const out=el('p','Gemini : connexion à vérifier.',a);const b=button(a,'Tester la connexion IA',async()=>{b.disabled=true;out.textContent='Test en cours…';try{const {session}=await query(db.auth.getSession());if(!session)throw Error('Reconnecte-toi à BioLab.');const r=await betaFetch(betaAPI,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,apikey:'sb_publishable_95ZSsZc29egjPMi5hdT3Bg_MrVCP9fE','Content-Type':'application/json'},body:JSON.stringify({action:'security_diagnostic'})});const d=await r.json();out.textContent=r.ok&&d.success?'✓ '+d.message:'Erreur '+r.status+' : '+(d.error||d.message||'Réponse inattendue')+(d.status?' (Gemini '+d.status+')':'');}catch(e){out.textContent='Échec : '+e.message;}finally{b.disabled=false;}});}if(page==='Laboratoires'){const g=el('div',null,root);g.className='grid';for(const [id,title,desc] of [['biofilms','Biofilms','SinR, SinI, SlrR et ComK'],['sporulation','Sporulation','Facteurs sigma, mutants et résistance']]){const a=el('article',null,g);el('h2',title,a);el('p',desc,a);button(a,'Ouvrir',()=>{root.replaceChildren();button(root,'Retour',render);const f=el('iframe',null,root);f.title=title;f.onload=()=>{if(page==='Examens'){try{id==='biofilms'?f.contentWindow.mode(2):f.contentWindow.tab('exam')}catch{}}};f.src=id+'.html'})}}else if(page==='Mes cours'){if(chapter)await chapterView(root);else {await courses(root)}}else if(page==='Flashcards'){await flashReview(root)}else if(page==='Examens'||page==='Annales'){await smartExam(root,null,page==='Annales'?'exact':'course')}else if(page==='Mes lacunes'){await gaps(root)}else if(page==='Aujourd’hui'||page==='Planning'){await planning(root)}else if(page==='Profil'){await profileView(root);await accountSettings(root)}else if(!['Réviser','Fiches de révision','Mes explications','Schémas','Laboratoire'].includes(page)){await progress(root)}if(token===generation&&user){commitNavigation();$('content').replaceChildren(root)}}
+async function render(){if(!user||membership?.status!=='approved'||recovery)return;const token=++generation, root=document.createElement('div');$('nav').replaceChildren();for(const p of pages){const b=button($('nav'),'',()=>navigate(p));navGlyph(b,p);const label=el('span',p==='Mes cours'?'Bibliothèque':p,b);label.className='nav-full';const short=el('span',({'Aujourd’hui':'Accueil','Mes cours':'Biblio','Laboratoire':'Labo','Planning':'Agenda','Progression':'Suivi'})[p]||p,b);short.className='nav-short';b.setAttribute('aria-label',label.textContent);if(p===page||(p==='Réviser'&&revisionPages.includes(page))||(p==='Mes cours'&&['Fiches de révision','Mes explications','Schémas'].includes(page))){b.className='active';b.setAttribute('aria-current','page')}}if(page!=='Laboratoire'&&(navDepth>0||page!=='Aujourd’hui')&&!(page==='Mes cours'&&!chapter)){const back=button(root,'← Retour',internalBack);back.className='secondary compact'}if(page!=='Aujourd’hui'&&page!=='Mes cours')el('h1',page==='Mes cours'?'Bibliothèque':page==='Profil'?'Réglages':page,root);if(page==='Réviser'){el('p','Choisis comment tu veux t’entraîner aujourd’hui.',root);hubCards(root,[['Flashcards','Mémoriser et revoir les cartes difficiles','▤'],['Examens','Créer un nouvel entraînement sur tes cours','✓'],['Annales','Refaire les questions authentiques','▧'],['Mes lacunes','Retravailler tes erreurs et réviser de façon ciblée','◎']])}else if(page==='Fiches de révision'){await revisionIndex(root)}else if(page==='Mes explications'){await explanationIndex(root)}else if(page==='Schémas'){await diagramIndex(root)}else if(page==='Laboratoire'){laboratory(root)}else if(page==='Laboratoires'){const a=el('section',null,root);el('h2','Connexion IA',a);const out=el('p','Gemini : connexion à vérifier.',a);const b=button(a,'Tester la connexion IA',async()=>{b.disabled=true;out.textContent='Test en cours…';try{const {session}=await query(db.auth.getSession());if(!session)throw Error('Reconnecte-toi à BioLab.');const r=await betaFetch(betaAPI,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,apikey:'sb_publishable_95ZSsZc29egjPMi5hdT3Bg_MrVCP9fE','Content-Type':'application/json'},body:JSON.stringify({action:'security_diagnostic'})});const d=await r.json();out.textContent=r.ok&&d.success?'✓ '+d.message:'Erreur '+r.status+' : '+(d.error||d.message||'Réponse inattendue')+(d.status?' (Gemini '+d.status+')':'');}catch(e){out.textContent='Échec : '+e.message;}finally{b.disabled=false;}});}if(page==='Laboratoires'){const g=el('div',null,root);g.className='grid';for(const [id,title,desc] of [['biofilms','Biofilms','SinR, SinI, SlrR et ComK'],['sporulation','Sporulation','Facteurs sigma, mutants et résistance']]){const a=el('article',null,g);el('h2',title,a);el('p',desc,a);button(a,'Ouvrir',()=>{root.replaceChildren();button(root,'Retour',render);const f=el('iframe',null,root);f.title=title;f.onload=()=>{if(page==='Examens'){try{id==='biofilms'?f.contentWindow.mode(2):f.contentWindow.tab('exam')}catch{}}};f.src=id+'.html'})}}else if(page==='Mes cours'){if(chapter)await chapterView(root);else {await courses(root)}}else if(page==='Flashcards'){await flashReview(root)}else if(page==='Examens'||page==='Annales'){await smartExam(root,null,page==='Annales'?'exact':'course')}else if(page==='Mes lacunes'){await gaps(root)}else if(page==='Aujourd’hui'||page==='Planning'){await planning(root)}else if(page==='Profil'){await profileView(root);await accountSettings(root)}else if(!['Réviser','Fiches de révision','Mes explications','Schémas','Laboratoire'].includes(page)){await progress(root)}if(token===generation&&user){commitNavigation();$('content').replaceChildren(root)}}
 const expandedSubjects=new Set(), subjectKinds=new Map();
 const kinds=["CM","TD","TP"]; const kindOf=c=>c.kind||"CM";
 const libraryExpanded=new Set();
@@ -1863,7 +1863,7 @@ function linkedInhibition(d){
 }
 function linkedInhibitionText(d){const r=linkedInhibition(d),f=x=>x===null?'non estimable':Number(x.toPrecision(5)).toLocaleString('fr-FR');return '\n**Analyse exploratoire BioLab (modèle mixte réversible) :** α = '+f(r.alpha)+' ; α′ = '+f(r.beta)+' ; Ki = '+f(r.ki)+' ; Ki′ = '+f(r.kip)+' (unité de [I]). α = 1 + [I]/Ki ; α′ = 1 + [I]/Ki′. '+(r.alpha<1-1e-6||r.beta<1-1e-6?'Paramètres incompatibles avec le modèle mixte inhibiteur idéal ; vérifier les données. ':'')+'Estimations conditionnelles à partir de deux ajustements indépendants, sans intervalle de confiance. Une seule concentration inhibitrice ne permet pas de confirmer le mécanisme. '+r.c.warning+' '+r.i.warning+'\n';}
 function linkedKinetics(d){const groups=d.op==='mmfit'?[{label:'Sans distinction de condition',points:d.args}]:d.args;if(!Array.isArray(groups)||!groups.length||groups.length>6)throw Error('Conditions invalides');return groups.map((g,i)=>({label:typeof g.label==='string'?g.label.slice(0,80):'Condition '+(i+1),points:g.points,...linkedMichaelisFit(g.points)}));}
-function linkedRenderKinetics(root,d){const groups=linkedKinetics(d),xmax=Math.max(...groups.flatMap(g=>g.points.map(p=>p[0]))),ymax=Math.max(...groups.flatMap(g=>[...g.points.map(p=>p[1]),g.vmax*xmax/(g.km+xmax)]))*1.1;if(!Number.isFinite(ymax)||ymax<=0)throw Error('Échelle invalide');const box=el('figure',null,root);el('h3','Michaelis-Menten — ajustement non linéaire',box);const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 300');svg.setAttribute('role','img');svg.setAttribute('aria-label','Courbes de cinétique enzymatique');svg.style.width='100%';box.append(svg);const add=(tag,attrs,text)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==undefined)n.textContent=text;svg.append(n);return n},X=x=>65+335*x/xmax,Y=y=>245-220*y/ymax,fmt=x=>Number(x.toPrecision(4)).toLocaleString('fr-FR'),colors=['#176858','#b56b30','#5369a5','#9a4c85','#555','#82942b'];for(let i=0;i<=5;i++){const x=xmax*i/5,y=ymax*i/5;add('line',{x1:65,x2:400,y1:Y(y),y2:Y(y),stroke:'currentColor',opacity:.12});add('text',{x:58,y:Y(y)+3,'text-anchor':'end','font-size':10,fill:'currentColor'},fmt(y));add('text',{x:X(x),y:260,'text-anchor':'middle','font-size':10,fill:'currentColor'},fmt(x))}add('path',{d:'M65 25 V245 H400',fill:'none',stroke:'currentColor'});groups.forEach((g,i)=>{const color=colors[i];add('polyline',{points:Array.from({length:101},(_,j)=>{const x=xmax*j/100;return X(x)+','+Y(g.vmax*x/(g.km+x))}).join(' '),fill:'none',stroke:color,'stroke-width':2,'stroke-dasharray':i%2?'5 3':'none'});for(const [x,y] of g.points)add('circle',{cx:X(x),cy:Y(y),r:3.5,fill:color});const legend=el('p',g.label+' — Km '+fmt(g.km)+' ; Vmax '+fmt(g.vmax),box);legend.style.borderLeft='4px solid '+color;legend.style.paddingLeft='8px';const detail=el('details',null,box);el('summary','Données : '+g.label,detail);for(const [x,y] of g.points)el('p',fmt(x)+' ; '+fmt(y),detail)});add('text',{x:232,y:285,'text-anchor':'middle','font-size':11,fill:'currentColor'},String(d.xLabel||'[S]').slice(0,100));add('text',{transform:'translate(13 135) rotate(-90)','text-anchor':'middle','font-size':11,fill:'currentColor'},String(d.yLabel||'v₀').slice(0,100));el('figcaption','Points extraits par Gemini ; courbes calculées sur la plage mesurée. Vérifier les unités. Les différences de paramètres ne prouvent pas à elles seules un mécanisme d’inhibition.',box);}
+function linkedRenderKinetics(root,d){const groups=linkedKinetics(d),xmax=Math.max(...groups.flatMap(g=>g.points.map(p=>p[0]))),ymax=Math.max(...groups.flatMap(g=>[...g.points.map(p=>p[1]),g.vmax*xmax/(g.km+xmax)]))*1.1;if(!Number.isFinite(ymax)||ymax<=0)throw Error('Échelle invalide');const box=el('figure',null,root);el('h3','Michaelis-Menten — ajustement non linéaire',box);const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 300');svg.setAttribute('role','img');svg.setAttribute('aria-label','Courbes de cinétique enzymatique');svg.style.width='100%';box.append(svg);const add=(tag,attrs,text)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==undefined)n.textContent=text;svg.append(n);return n},X=x=>65+335*x/xmax,Y=y=>245-220*y/ymax,fmt=x=>Number(x.toPrecision(4)).toLocaleString('fr-FR'),colors=['#176858','#b56b30','#5369a5','#9a4c85','#555','#82942b'];for(let i=0;i<=5;i++){const x=xmax*i/5,y=ymax*i/5;add('line',{x1:65,x2:400,y1:Y(y),y2:Y(y),stroke:'currentColor',opacity:.12});add('text',{x:58,y:Y(y)+3,'text-anchor':'end','font-size':10,fill:'currentColor'},fmt(y));add('text',{x:X(x),y:260,'text-anchor':'middle','font-size':10,fill:'currentColor'},fmt(x))}add('path',{d:'M65 25 V245 H400',fill:'none',stroke:'currentColor'});groups.forEach((g,i)=>{const color=colors[i];add('polyline',{points:Array.from({length:101},(_,j)=>{const x=xmax*j/100;return X(x)+','+Y(g.vmax*x/(g.km+x))}).join(' '),fill:'none',stroke:color,'stroke-width':2,'stroke-dasharray':i%2?'5 3':'none'});for(const [x,y] of g.points)add('circle',{cx:X(x),cy:Y(y),r:3.5,fill:color});const legend=el('p',g.label+' — Km '+fmt(g.km)+' ; Vmax '+fmt(g.vmax),box);legend.style.borderLeft='4px solid '+color;legend.style.paddingLeft='8px';const detail=el('details',null,box);el('summary','Données : '+g.label,detail);for(const [x,y] of g.points)el('p',fmt(x)+' ; '+fmt(y),detail)});add('text',{x:232,y:285,'text-anchor':'middle','font-size':11,fill:'currentColor'},String(d.xLabel||'[S]').slice(0,100));add('text',{transform:'translate(13 135) rotate(-90)','text-anchor':'middle','font-size':11,fill:'currentColor'},String(d.yLabel||'v₀').slice(0,100));el('figcaption',(d.derived?'Vitesses calculées à partir des mesures temporelles':d.manual?'Points saisis manuellement':'Points extraits par Gemini')+' ; courbes calculées sur la plage mesurée. Vérifier les unités. Les différences de paramètres ne prouvent pas à elles seules un mécanisme d’inhibition.',box);}
 function linkedPlotData(d){
  const a=d.args, reciprocal=d.op==='lineweaver';
  if(!['linear','lineweaver','scatter'].includes(d.op))throw Error('Type inconnu');
@@ -1882,7 +1882,7 @@ function linkedRenderPlot(root,d){
  const add=(tag,attrs,text)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==undefined)n.textContent=text;svg.append(n);return n};const X=x=>65+(x-xmin)/(xmax-xmin)*335,Y=y=>245-(y-ymin)/(ymax-ymin)*220,fmt=x=>Number(x.toPrecision(3)).toLocaleString('fr-FR');
  for(let i=0;i<=5;i++){const x=xmin+(xmax-xmin)*i/5,y=ymin+(ymax-ymin)*i/5;add('line',{x1:X(x),x2:X(x),y1:25,y2:245,stroke:'currentColor',opacity:.12});add('line',{x1:65,x2:400,y1:Y(y),y2:Y(y),stroke:'currentColor',opacity:.12});add('text',{x:X(x),y:260,'text-anchor':'middle','font-size':10,fill:'currentColor'},fmt(x));add('text',{x:58,y:Y(y)+3,'text-anchor':'end','font-size':10,fill:'currentColor'},fmt(y))}
  add('path',{d:'M65 25 V245 H400',fill:'none',stroke:'currentColor'});if(fit)add('line',{x1:X(xmin),x2:X(xmax),y1:Y(fit.slope*xmin+fit.intercept),y2:Y(fit.slope*xmax+fit.intercept),stroke:'#176858','stroke-width':2});for(const [x,y] of points){const n=add('circle',{cx:X(x),cy:Y(y),r:3.5,fill:'#176858'});const t=document.createElementNS(ns,'title');t.textContent=`${x} ; ${y}`;n.append(t)}
- add('text',{x:232,y:285,'text-anchor':'middle','font-size':11,fill:'currentColor'},xLabel);add('text',{transform:'translate(13 135) rotate(-90)','text-anchor':'middle','font-size':11,fill:'currentColor'},yLabel);el('figcaption',`${points.length} points ${d.manual?"saisis manuellement":"extraits par Gemini"}${fit?' · droite calculée par BioLab':''}. Vérifier les valeurs et unités dans l’énoncé.`,box);
+ add('text',{x:232,y:285,'text-anchor':'middle','font-size':11,fill:'currentColor'},xLabel);add('text',{transform:'translate(13 135) rotate(-90)','text-anchor':'middle','font-size':11,fill:'currentColor'},yLabel);el('figcaption',`${points.length} points ${d.derived?"calculés à partir des mesures temporelles":d.manual?"saisis manuellement":"extraits par Gemini"}${fit?' · droite calculée par BioLab':''}. Vérifier les valeurs et unités dans l’énoncé.`,box);
  const details=el('details',null,box);el('summary','Voir les coordonnées tracées',details);const table=el('table',null,details);for(const [x,y] of [[xLabel,yLabel],...points]){const tr=el('tr',null,table);el('td',String(x),tr);el('td',String(y),tr)}
 }
 function linkedEnergy(d){
@@ -2135,27 +2135,146 @@ function labGlyph(parent,kind){
  const paths={methods:'<path d="M8 3h4v5H8zM10 8v3l3 3m-7 6h13M6 17c0 2 2 3 4 3h4m-1-6a5 5 0 0 0 5-5M4 13h8m-1-9 4 4"/>',compare:'<path d="M4 5h16M4 19h16M9 5v14M15 5v14M4 12h16"/>',tools:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8m-8 5h2m4 0h2m-8 4h2m4 0h2"/>',cases:'<path d="M9 3h6m-5 0v7L4 19a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3M7 15h10m-7 3h3"/>',arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>'};
  icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+paths[kind]+'</svg>';
 }
-function labMethodsView(host,go){
+// Explanatory teaching notes, distinct from operational protocols and case answers.
+const LAB_METHOD_GUIDES={
+ wb:{
+  steps:[
+   ['Préparer les échantillons','Extraire les protéines et définir la quantité totale à comparer. Une différence de dépôt peut produire une différence de signal sans variation biologique.'],
+   ['Séparer par SDS-PAGE','Dans les conditions dénaturantes habituelles, le SDS favorise une séparation selon la masse moléculaire apparente : les petites protéines migrent généralement plus loin.'],
+   ['Transférer sur une membrane','Immobiliser les protéines tout en conservant la position des bandes, afin de les rendre accessibles aux anticorps.'],
+   ['Bloquer et reconnaître la cible','Le blocage limite les liaisons non spécifiques. L’anticorps primaire reconnaît la cible ; selon la méthode, un secondaire marqué permet sa révélation.'],
+   ['Révéler puis quantifier','Détecter le signal sans saturation. Comparer les intensités corrigées du fond et normalisées à un contrôle de charge validé.']
+  ],
+  vocab:[['SDS-PAGE','Électrophorèse en gel de polyacrylamide en présence de SDS.'],['kDa','Kilodalton, unité de masse moléculaire.'],['Densitométrie','Quantification du signal d’une bande.'],['Contrôle de charge','Référence dont la stabilité et la gamme linéaire doivent être vérifiées.']],
+  example:{title:'Une bande plus intense signifie-t-elle plus de protéine ?',headers:['Signal (u.a.)','Témoin','Traité'],rows:[['Protéine P','600','900'],['Référence','300','450'],['P / référence','2','2']],reason:'Le signal brut augmente de 50 %, mais la valeur normalisée ne change pas. Ces valeurs sont compatibles avec une différence de charge ou de transfert ; elles ne démontrent pas à elles seules l’absence d’un effet biologique.'},
+  ref:['Thermo Fisher · étapes de l’immunoblot','https://www.thermofisher.com/us/en/home/life-science/antibodies/antibodies-learning-center/antibodies-resource-library/antibody-application-testing-protocols/western-blot-protocol-application-testing.html']
+ },
+ elisa:{
+  steps:[
+   ['Capturer la cible','Dans un ELISA sandwich, un anticorps immobilisé retient l’antigène dans un puits. D’autres formats ELISA existent.'],
+   ['Reconnaître la cible','Un anticorps de détection se fixe sur un autre épitope de l’antigène. Les lavages réduisent le signal des réactifs non liés.'],
+   ['Produire un signal','Le système de révélation transforme la reconnaissance en un signal mesurable.'],
+   ['Étalonner','Les standards de concentration connue relient le signal à la quantité de cible.'],
+   ['Estimer la concentration','Interpoler l’échantillon dans la gamme validée, puis tenir compte de sa dilution.']
+  ],
+  vocab:[['Antigène','Molécule reconnue par un anticorps.'],['Épitope','Partie de la cible reconnue par l’anticorps.'],['Standard','Échantillon de concentration connue qui sert à l’étalonnage.'],['Effet de matrice','Influence des autres constituants de l’échantillon sur la mesure.']],
+  example:{title:'À quoi sert le facteur de dilution ?',headers:['Donnée','Valeur'],rows:[['Concentration interpolée dans le puits','25 pg/mL'],['Facteur de dilution','4'],['Concentration avant dilution','100 pg/mL']],reason:'On multiplie la concentration mesurée par 4 si l’échantillon initial a été dilué quatre fois et si l’étalonnage et la gamme sont adaptés.'},
+  ref:['Thermo Fisher · principe du sandwich ELISA','https://www.thermofisher.com/us/en/home/references/protocols/cell-and-tissue-analysis/elisa-protocol/general-elisa-protocol/basic-sandwich-elisa-protocol.html']
+ },
+ flow:{
+  steps:[
+   ['Identifier ce que l’on veut distinguer','Choisir les marqueurs associés à la population ou à l’état biologique étudié.'],
+   ['Mesurer des événements','Chaque événement fournit des signaux de diffusion et/ou de fluorescence. Un événement n’est pas automatiquement une cellule viable isolée.'],
+   ['Contrôler le signal','Exclure les événements indésirables selon le contexte et corriger le recouvrement spectral lorsque nécessaire.'],
+   ['Définir les portes','Délimiter la population de référence puis ses sous-populations à l’aide de contrôles appropriés.'],
+   ['Comparer les proportions','Rapporter le nombre d’événements de la porte cible au nombre d’événements de la population de référence.']
+  ],
+  vocab:[['Gating','Définition de portes de sélection sur les distributions de signaux.'],['FMO','Contrôle contenant les fluorochromes du panel sauf celui de la porte à évaluer.'],['Compensation','Correction du recouvrement spectral entre canaux.'],['Doublet','Événement lié à deux cellules associées plutôt qu’à une cellule isolée.']],
+  example:{title:'Le dénominateur compte !',headers:['Population','Événements'],rows:[['Tous les événements retenus','1 000'],['CD3+','800'],['CD3+ CD69+','200']],reason:'Parmi les CD3+, 200/800 × 100 = 25 % expriment CD69. Parmi tous les événements retenus, ces doubles positifs représentent 20 %. Ces deux pourcentages répondent à deux questions différentes.'},
+  ref:['UTHealth · contrôles de cytométrie','https://med.uth.edu/imm/flow-cytometry-services/protocols-and-guidelines/fmo-controls/']
+ },
+ bradford:{
+  steps:[
+   ['Préparer une gamme de référence','Des concentrations protéiques connues et un blanc permettent de relier le signal aux protéines dans la matrice utilisée.'],
+   ['Faire réagir le colorant','La liaison du Coomassie aux protéines change le signal d’absorption. Toutes les protéines ne produisent pas exactement la même réponse.'],
+   ['Mesurer l’absorbance','Le signal dépend de la concentration et de la composition de l’échantillon, ainsi que des conditions du dosage.'],
+   ['Interpoler','Utiliser le modèle adapté à la gamme étalon, sans extrapoler hors de la plage validée.'],
+   ['Retrouver la quantité','Appliquer le facteur de dilution ; multiplier par le volume si l’on cherche une masse totale de protéines.']
+  ],
+  vocab:[['Absorbance','Grandeur sans dimension liée à l’atténuation de la lumière.'],['Gamme étalon','Série de standards de concentration connue.'],['Interpolation','Estimation entre les valeurs de référence de la gamme.'],['Concentration massique','Masse rapportée au volume, par exemple mg/mL.']],
+  example:{title:'Concentration et masse, ce n’est pas pareil',headers:['Donnée','Valeur'],rows:[['Concentration de l’extrait','2 mg/mL'],['Volume de l’extrait','0,3 mL'],['Masse de protéines','0,6 mg']],reason:'La masse de protéines totales est égale à la concentration × le volume. Elle ne dit pas quelle fraction correspond à la protéine d’intérêt.'},
+  ref:['Thermo Fisher · analyse des dosages de protéines','https://www.thermofisher.com/us/en/home/life-science/protein-biology/protein-biology-learning-center/protein-biology-resource-library/pierce-protein-methods/protein-assay-data-analysis.html']
+ },
+ bca:{
+  steps:[
+   ['Vérifier le tampon','Vérifier la compatibilité des constituants avec la réaction au cuivre ; un réducteur ou chélateur peut perturber le signal.'],
+   ['Étalonner','Préparer des standards de quantité protéique connue et un blanc compatible avec la matrice.'],
+   ['Développer la couleur','La réaction des protéines avec le cuivre produit du Cu⁺, qui forme un complexe coloré avec le BCA.'],
+   ['Mesurer','Lire l’absorbance et vérifier que les échantillons sont dans la plage de mesure.'],
+   ['Estimer concentration et masse','Interpoler dans la gamme adéquate ; appliquer la dilution et le volume si nécessaire.']
+  ],
+  vocab:[['BCA','Acide bicinchoninique, réactif complexant le cuivre(I).'],['Agent réducteur','Composé capable de réduire une espèce chimique ; il peut interférer avec le dosage.'],['Chélateur','Composé qui fixe un ion métallique.'],['Blanc','Référence permettant d’évaluer le signal de fond des réactifs et de la matrice.']],
+  example:{title:'Corriger une dilution',headers:['Donnée','Valeur'],rows:[['Concentration interpolée','0,4 mg/mL'],['Facteur de dilution','5'],['Concentration initiale','2 mg/mL']],reason:'Cette conversion suppose que le signal est interprétable dans la gamme et que la matrice n’introduit pas de biais important.'},
+  ref:['Thermo Fisher · analyse des dosages de protéines','https://www.thermofisher.com/us/en/home/life-science/protein-biology/protein-biology-learning-center/protein-biology-resource-library/pierce-protein-methods/protein-assay-data-analysis.html']
+ },
+ enzyme:{
+  steps:[
+   ['Définir la réaction suivie','Identifier la transformation catalysée et une grandeur mesurable liée à la formation du produit ou à la disparition du substrat.'],
+   ['Fixer les conditions de comparaison','Les mesures doivent être interprétées pour le pH, la température et les concentrations utilisés.'],
+   ['Mesurer l’évolution initiale','Choisir une portion initiale appropriée où l’évolution du signal est approximativement linéaire.'],
+   ['Convertir le signal en vitesse','Relier le signal au produit ou substrat par un étalonnage ou une relation physique appropriée.'],
+   ['Normaliser si nécessaire','Pour l’activité spécifique, diviser l’activité de l’échantillon par sa masse de protéines totales mesurée séparément.']
+  ],
+  vocab:[['v₀','Vitesse initiale, pente au début de la réaction.'],['U','Unité enzymatique : transformation de 1 µmol par minute dans des conditions définies.'],['Activité spécifique','Activité rapportée à la masse totale de protéines (U/mg).'],['Km','Paramètre de Michaelis-Menten correspondant à la concentration donnant la moitié de Vmax pour ce modèle.']],
+  example:{title:'De l’activité à l’activité spécifique',headers:['Donnée','Valeur'],rows:[['Activité mesurée','0,6 U'],['Masse totale de protéines dans l’essai','0,2 mg'],['Activité spécifique','3 U/mg']],reason:'0,6/0,2 = 3 U/mg. Le dosage de protéines seul ne donne pas une vitesse et la vitesse seule ne donne pas une activité spécifique.'},
+  ref:['Revue · mesure et expression d’activité enzymatique','https://pmc.ncbi.nlm.nih.gov/articles/PMC6152246/']
+ },
+ qpcr:{
+  steps:[
+   ['Préparer l’ARN','Vérifier la qualité de l’ARN et tenir compte d’une éventuelle contamination par l’ADN génomique.'],
+   ['Transcrire en ADNc','La transcriptase inverse produit un ADN complémentaire à partir de l’ARN.'],
+   ['Amplifier et détecter','L’amplification spécifique de la cible produit une fluorescence suivie au fil des cycles.'],
+   ['Déterminer les Cq','Le Cq indique le cycle associé au franchissement d’un seuil de signal selon la méthode d’analyse.'],
+   ['Normaliser et comparer','Pour une comparaison relative, vérifier les gènes de référence et les efficacités d’amplification ; mesurer la protéine séparément si c’est elle qui intéresse.']
+  ],
+  vocab:[['ADNc','ADN complémentaire obtenu par transcription inverse à partir d’ARN.'],['Cq','Cycle de quantification.'],['Gène de référence','Cible de normalisation dont la stabilité doit être validée.'],['NTC','Contrôle sans matrice, utile pour détecter un signal indésirable.']],
+  example:{title:'Un écart de Cq n’est pas automatiquement une quantité de protéine',headers:['Donnée','Témoin','Traité'],rows:[['Cq de la cible','25','23'],['Cq de la référence','20','20'],['ΔCq (cible − référence)','5','3']],reason:'Avec des efficacités proches de 100 % et une référence stable, ΔΔCq = −2, soit une quantité relative estimée 2² = 4 fois plus grande. Cela renseigne sur le transcrit, pas directement sur la protéine ni son activité.'},
+  ref:['Bio-Rad · guide qPCR et méthode comparative ΔΔCq','https://lab.vanderbilt.edu/wp-content/uploads/sites/21/public_files/real-time-pcr-guide-bio-rad.pdf#page=45']
+ }
+};
+function labMethodFact(parent,title,content,cls=''){
+ const section=el('article',null,parent);section.className='lab-fact '+cls;el('h4',title,section);el('p',content,section);return section;
+}
+function labMethodDetail(detail,m,go){
+ const guide=LAB_METHOD_GUIDES[m.id];detail.className='lab-method-page';
+ // Deliberately not a header element: global shell header rules must never apply.
+ const hero=el('div',null,detail);hero.className='lab-method-heading';
+ el('small',m.family+' · '+m.tag,hero);const title=el('h3',m.name,hero);el('p',m.summary,hero);title.tabIndex=-1;
+ const atGlance=el('div',null,detail);atGlance.className='lab-method-glance';
+ labMethodFact(atGlance,'Quand la choisir ?',m.when,'lab-method-purpose');
+ labMethodFact(atGlance,'Ce que tu mesures',m.measures,'lab-method-measure');
+ const tabs=el('div',null,detail);tabs.className='lab-method-tabs';tabs.setAttribute('role','group');tabs.setAttribute('aria-label','Lire la fiche technique');
+ const panes={},buttons={};
+ for(const [id,label] of [['understand','Comprendre'],['interpret','Interpréter'],['choose','Comparer']]){
+  buttons[id]=labLocalButton(tabs,label,()=>select(id),'secondary');panes[id]=el('div',null,detail);panes[id].className='lab-method-pane';
+ }
+ function select(id){for(const k of Object.keys(panes)){panes[k].hidden=k!==id;buttons[k].setAttribute('aria-pressed',String(k===id))}}
+ labMethodFact(panes.understand,'Principe',m.principle,'lab-method-principle');
+ const workflow=el('article',null,panes.understand);workflow.className='lab-method-workflow';
+ el('h4','Les étapes et leur rôle',workflow);const ordered=el('ol',null,workflow);
+ for(const [name,desc] of guide.steps){const li=el('li',null,ordered);el('strong',name,li);el('p',desc,li)}
+ const vocab=el('details',null,panes.understand);vocab.className='lab-method-vocab';el('summary','Vocabulaire de la technique',vocab);
+ const dl=el('dl',null,vocab);for(const [term,definition] of guide.vocab){el('dt',term,dl);el('dd',definition,dl)}
+ labMethodFact(panes.interpret,'Résultats attendus',m.result);
+ const example=el('article',null,panes.interpret);example.className='lab-method-example';el('small','Exemple fictif, à visée pédagogique',example);el('h4',guide.example.title,example);
+ const table=el('table',null,example);const thead=el('thead',null,table),head=el('tr',null,thead);
+ for(const h of guide.example.headers){const th=el('th',h,head);th.setAttribute('scope','col')}
+ const tbody=el('tbody',null,table);
+ for(const row of guide.example.rows){const tr=el('tr',null,tbody);row.forEach((v,i)=>{const cell=el(i===0?'th':'td',v,tr);if(i===0)cell.setAttribute('scope','row')})}
+ el('p',guide.example.reason,example);
+ labMethodFact(panes.interpret,'Contrôles essentiels',m.controls,'lab-method-controls');
+ labMethodFact(panes.interpret,'Limites et pièges',m.limits,'lab-method-limits');
+ labMethodFact(panes.choose,'Alternatives et complémentarité',m.alternate);
+ const compare=el('div',null,panes.choose);compare.className='lab-method-alternatives';el('h4','Comparer avec une autre technique',compare);
+ for(const id of m.links){const other=labMethod(id);const b=labLocalButton(compare,'',()=>go('compare',{a:m.id,b:id}),'secondary lab-alt-card');el('strong',other.name,b);el('span',other.summary,b)}
+ const actions=el('div',null,detail);actions.className='lab-related-actions';
+ labLocalButton(actions,'M’entraîner sur cette technique',()=>go('cases',{id:m.id}),'lab-main-action');
+ labLocalButton(actions,'Outils de calcul liés',()=>go('tools',{id:m.tool}),'secondary');
+ const sources=el('details',null,detail);el('summary','Sources et portée pédagogique',sources);el('p','Repères généraux, à adapter au cours et au protocole effectivement utilisé. Les exemples sont fictifs ; cette fiche n’est pas un protocole opératoire validé.',sources);
+ const ul=el('ul',null,sources);for(const ref of [m.source,...(guide.ref[1]===m.source[1]?[]:[guide.ref])]){const li=el('li',null,ul),a=el('a',ref[0],li);a.href=ref[1];a.target='_blank';a.rel='noopener noreferrer'}
+ select('understand');return title;
+}
+
+function labMethodsView(host,go,onDetailChange){
  const list=el('div',null,host),detail=el('div',null,host);detail.hidden=true;
  const filters=el('div',null,list);filters.className='lab-filters';
  const label=el('label','Rechercher une technique',filters),search=el('input',null,filters);search.type='search';search.placeholder='Western blot, activité, cytométrie…';search.setAttribute('aria-label',label.textContent);
  const family=pick(filters,'Domaine',[['','Tous les domaines'],...Array.from(new Set(LAB_METHODS.map(m=>m.family))).map(x=>[x,x])]);family.setAttribute('aria-label','Domaine');
  const grid=el('div',null,list);grid.className='lab-method-grid';const empty=el('p',null,list);empty.setAttribute('role','status');
- function showList(){list.hidden=false;detail.hidden=true;search.focus({preventScroll:true});list.scrollIntoView({block:'start'});}
+ function showList(){list.hidden=false;detail.hidden=true;onDetailChange(false);search.focus({preventScroll:true});list.scrollIntoView({block:'start'});}
  function showMethod(id){
-  const m=labMethod(id);if(!m)return;list.hidden=true;detail.hidden=false;detail.replaceChildren();
-  labLocalButton(detail,'← Toutes les techniques',showList,'secondary compact');
-  const header=el('header',null,detail);header.className='lab-method-heading';el('small',m.family+' · '+m.tag,header);el('h3',m.name,header);el('p',m.summary,header);
-  for(const [title,content] of [['Principe',m.principle],['Ce que l’on mesure réellement',m.measures],['Quand la choisir ?',m.when],['Résultats attendus',m.result],['Démarche générale',m.workflow],['Contrôles essentiels',m.controls],['Limites et pièges',m.limits],['Alternatives et complémentarité',m.alternate]]){
-   const section=el('article',null,detail);section.className='lab-fact';el('h4',title,section);el('p',content,section);
-  }
-  const actions=el('div',null,detail);actions.className='lab-related-actions';
-  labLocalButton(actions,'Comparer avec '+labMethod(m.links[0]).name,()=>go('compare',{a:m.id,b:m.links[0]}),'secondary');
-  labLocalButton(actions,'M’entraîner sur cette technique',()=>go('cases',{id:m.id}),'lab-main-action');
-  labLocalButton(actions,'Outils de calcul liés',()=>go('tools',{id:m.tool}),'secondary');
-  const sources=el('details',null,detail);el('summary','Source et portée pédagogique',sources);el('p','Repères généraux de BioLab, à adapter au cours et au protocole effectivement utilisé. Pas un protocole opératoire validé.',sources);
-  const a=el('a',m.source[0],sources);a.href=m.source[1];a.target='_blank';a.rel='noopener noreferrer';
-  const title=header.querySelector('h3');title.tabIndex=-1;title.focus({preventScroll:true});detail.scrollIntoView({block:'start'});
+  const m=labMethod(id);if(!m)return;list.hidden=true;detail.hidden=false;detail.replaceChildren();onDetailChange(true);
+  const title=labMethodDetail(detail,m,go);title.focus({preventScroll:true});detail.scrollIntoView({block:'start'});
  }
  function draw(){
   grid.replaceChildren();let matches=LAB_METHODS.filter(m=>(!family.value||m.family===family.value)&&labFold([m.name,m.family,m.tag,m.summary,m.when].join(' ')).includes(labFold(search.value.trim())));
@@ -2186,24 +2305,69 @@ function labCompareView(host,go){
  goal.onchange=()=>{if(goal.value!==''){const g=LAB_GOALS[Number(goal.value)];a.value=g.a;b.value=g.b;}draw()};
  draw();return {setPair:(x,y)=>{if(labMethod(x)&&labMethod(y)){goal.value='';a.value=x;b.value=y;draw()}}};
 }
+// Open investigations use a fixed educational reference and a separate, optional text-only grade request.
+const LAB_CASE_REASONING={
+ wb:{context:'Un Western blot compare une protéine P avant et après traitement. Les intensités de bandes sont exprimées en unités arbitraires.',prompt:'Interprète les deux signaux. Justifie ta conclusion par un calcul et explique ce que tu ne peux pas affirmer.',criteria:'Normaliser P par le contrôle de charge dans chaque condition : 800/400 = 2 et 1200/600 = 2. Le rapport traité/témoin vaut 1 (variation relative 0 %), malgré +50 % sur le signal brut. Une différence de dépôt ou de transfert est compatible avec les données, sans être démontrée. La conclusion suppose un contrôle de charge stable et un signal dans la gamme linéaire ; elle ne prouve ni l’absence d’effet biologique ni l’activité de P.'},
+ elisa:{context:'Un laboratoire dispose de surnageants issus de plusieurs conditions expérimentales et souhaite comparer une cytokine sécrétée.',prompt:'Explique pourquoi l’ELISA est adapté, comment passer du signal à une concentration et ce que cette mesure ne permet pas de savoir.',criteria:'Un ELISA quantitatif adapté à la cytokine mesure un signal converti en concentration grâce à une gamme de standards. Tenir compte de la dilution, de la gamme valide et des effets de matrice. La concentration est une mesure globale du surnageant : elle ne renseigne pas directement sur la taille de la protéine ou sur la sécrétion de chaque cellule.'},
+ flow:{context:'Une cytométrie en flux mesure CD3 et CD69 sur les événements retenus après sélection de la population étudiée.',prompt:'Choisis le bon dénominateur, réalise le calcul et explique pourquoi la proportion de 50 % ne répond pas directement à la question.',criteria:'50 % de tous les événements sont double positifs et 90 % sont CD3+. Parmi les CD3+, la fraction CD69+ est 50/90 = 0,556, soit environ 55,6 %. 50 % utilise tous les événements comme dénominateur. Le résultat dépend de la définition des portes et de la population étudiée.'},
+ bradford:{context:'Tu mesures la vitesse d’une enzyme dans un extrait protéique et veux obtenir son activité spécifique, exprimée en U/mg.',prompt:'Explique ce que le Bradford apporte, comment l’utiliser dans le calcul et quelle autre mesure est nécessaire.',criteria:'Le Bradford fournit une estimation de la concentration massique en protéines totales (mg/mL) à partir d’une gamme étalon. La masse de protéines (mg) dans le volume d’extrait (mL) se calcule en multipliant concentration et volume. L’activité spécifique (U/mg) est l’activité mesurée séparément (U) divisée par cette masse. Le Bradford seul ne mesure pas l’activité enzymatique.'},
+ bca:{context:'Avant de doser les protéines totales d’un extrait, tu constates que son tampon contient un agent réducteur.',prompt:'Explique le risque pour la mesure BCA, ce que tu vérifierais et comment tu choisirais une alternative.',criteria:'La réaction BCA repose sur la réduction du cuivre et la formation d’un complexe coloré. Un agent réducteur peut produire un signal indépendamment des protéines, ce qui biaise la concentration estimée. Vérifier la compatibilité avec la formulation du réactif et la matrice ; envisager une préparation compatible ou le Bradford si sa compatibilité est vérifiée. Le choix n’est pas automatique.'},
+ enzyme:{context:'Un dosage d’activité enzymatique porte sur une préparation contenant une masse totale de protéines inconnue.',prompt:'Explique ce que tu peux calculer avec les valeurs disponibles, indique les unités et propose la mesure complémentaire nécessaire.',criteria:'50 µL = 0,050 mL. L’activité volumique est 0,25 U / 0,050 mL = 5 U/mL. L’activité spécifique s’exprime en U/mg et nécessite la masse de protéines de ce volume, obtenue par concentration massique × volume. Un dosage compatible de protéines totales (Bradford ou BCA) permet d’obtenir cette concentration. Ne pas confondre U/mL et U/mg.'},
+ qpcr:{context:'Après un traitement, la RT-qPCR révèle une augmentation du niveau d’ARNm d’une enzyme, avec une quantification relative validée.',prompt:'Distingue ce qui est mesuré de ce que tu souhaites démontrer. Propose des techniques complémentaires et explique pourquoi.',criteria:'La RT-qPCR renseigne sur l’abondance relative d’ARNm. Un doublement d’ARNm n’implique pas un doublement de protéine ni d’activité : traduction, stabilité, modifications et conditions biochimiques peuvent intervenir. Un Western blot ou ELISA peut renseigner sur la protéine ; un dosage d’activité enzymatique teste directement sa fonction dans des conditions définies.'}
+};
 function labCasesView(host,go){
  const scope=pick(host,'Choisir une technique',[['','Toutes les techniques'],...LAB_METHODS.map(m=>[m.id,m.name])]);
- scope.setAttribute('aria-label','Choisir une technique');const content=el('div',null,host);let index=0,answer=null,checked=false;
+ scope.setAttribute('aria-label','Choisir une technique');
+ const modes=el('div',null,host);modes.className='lab-case-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','Mode d’entraînement');
+ const content=el('div',null,host),states=new Map();let index=0,mode='open',pending=false;
+ const poolNow=()=>scope.value?LAB_METHODS.filter(m=>m.id===scope.value):LAB_METHODS;
+ const current=()=>poolNow()[index%poolNow().length];
+ function stateFor(id){if(!states.has(id))states.set(id,{draft:'',feedback:null,error:'',revealed:false,answer:null,checked:false});return states.get(id)}
+ const modeButtons=['open','qcm'].map((value,i)=>labLocalButton(modes,i?'QCM':'Raisonnement libre',()=>{mode=value;draw()},'lab-mode'));
  function draw(){
-  const pool=scope.value?LAB_METHODS.filter(m=>m.id===scope.value):LAB_METHODS;
-  if(!pool.length)return;const m=pool[index%pool.length];content.replaceChildren();
+  const pool=poolNow();if(!pool.length)return;const m=current(),r=LAB_CASE_REASONING[m.id],s=stateFor(m.id);
+  content.replaceChildren();modeButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(mode===(i?'qcm':'open'))));
   const box=el('article',null,content);box.className='lab-case-card';
-  el('small',scope.value?m.name:'Cas '+(index+1)+' sur '+pool.length,box);
+  const meta=el('div',null,box);meta.className='lab-case-meta';el('strong',m.name,meta);el('small','Cas '+(index+1)+' sur '+pool.length,meta);
+  const context=el('div',null,box);context.className='lab-case-context';el('p',r.context,context);
   el('h3',m.q,box);
-  const group=el('div',null,box);group.className='lab-answer-options';group.setAttribute('role','group');group.setAttribute('aria-label','Réponses proposées');
-  const choices=m.answers.map((text,i)=>{
-   const btn=labLocalButton(group,text,()=>{answer=i;for(let j=0;j<choices.length;j++)choices[j].setAttribute('aria-pressed',String(j===i));validate.disabled=false;},'lab-answer');btn.disabled=checked;btn.setAttribute('aria-pressed',String(answer===i));return btn;
-  });
-  const result=el('div',null,box);result.setAttribute('aria-live','polite');
-  const validate=labLocalButton(box,'Vérifier ma réponse',()=>{if(answer===null)return;checked=true;draw()},'lab-main-action');validate.disabled=answer===null||checked;validate.hidden=checked;
-  if(checked){result.className='lab-case-feedback '+(answer===m.correct?'is-correct':'is-review');el('strong',answer===m.correct?'✓ Bien raisonné !':'À retravailler',result);el('p',m.feedback,result);choices[m.correct].classList.add('correct-option');if(answer!==m.correct)choices[answer].classList.add('wrong-option');labLocalButton(result,'Revoir la technique',()=>go('methods',{id:m.id}),'secondary');labLocalButton(box,pool.length===1?'Refaire la question':index===pool.length-1?'Recommencer les cas':'Question suivante',()=>{index=(index+1)%pool.length;answer=null;checked=false;draw()},'lab-main-action');}
+  function next(){if(pool.length===1){states.delete(m.id)}else index=(index+1)%pool.length;draw()}
+  function actions(){const row=el('div',null,box);row.className='lab-case-actions';labLocalButton(row,'Revoir la technique',()=>go('methods',{id:m.id}),'secondary');labLocalButton(row,pool.length===1?'Refaire la question':index===pool.length-1?'Recommencer les cas':'Question suivante',()=>{if(pool.length>1&&index===pool.length-1){states.clear()}next()},'lab-main-action')}
+  if(mode==='open'){
+   el('p',r.prompt,box).className='lab-case-task';
+   const label=el('label','Mon raisonnement',box);const input=el('textarea',null,box);input.id='lab-reasoning-'+m.id;label.htmlFor=input.id;input.setAttribute('aria-label','Mon raisonnement');input.rows=5;input.maxLength=4000;input.placeholder='Décris ton idée, puis explique pourquoi…';input.value=s.draft;
+   const buttons=el('div',null,box);buttons.className='lab-case-actions';
+   const analyse=labLocalButton(buttons,pending?'Analyse IA en cours…':'Analyser mon raisonnement avec Gemini',async()=>{
+    if(pending||!input.value.trim())return;
+    s.draft=input.value;const submitted=s.draft.trim();pending=true;s.error='';s.feedback=null;draw();
+    try{
+     const d=await aiRequest({action:'grade',question:m.name+' — '+r.context+' '+m.q+' '+r.prompt,expected:r.criteria,answer:submitted});
+     const g=d?.grade;if(!g||typeof g.score!=='number'||!Number.isFinite(g.score)||g.score<0||g.score>1||typeof g.feedback!=='string'||!g.feedback.trim()||g.feedback.length>20000||typeof g.error_type!=='string')throw Error('Correction IA non conforme.');
+     if(states.get(m.id)===s&&s.draft.trim()===submitted)s.feedback=g.feedback;
+    }catch(e){if(states.get(m.id)===s&&s.draft.trim()===submitted)s.error=e?.message||'Correction indisponible.'}
+    finally{pending=false;draw()}
+   },'lab-main-action');
+   analyse.disabled=pending||!s.draft.trim();
+   const reveal=labLocalButton(buttons,s.revealed?'Masquer le raisonnement attendu':'Comparer au raisonnement attendu (sans IA)',()=>{s.revealed=!s.revealed;draw()},'secondary');
+   reveal.setAttribute('aria-expanded',String(s.revealed));
+   el('small','Le bouton Gemini envoie uniquement ce cas, le corrigé de référence et ton texte. Facultatif ; aucune requête pour la comparaison sans IA.',box).className='lab-case-ai-note';
+   const result=el('div',null,box);result.setAttribute('aria-live','polite');
+   if(s.feedback){result.className='lab-case-feedback lab-case-ai-feedback';el('strong','Retour IA sur ton raisonnement',result);el('p',s.feedback,result);el('small','Avis indicatif : vérifie avec le raisonnement de référence.',result)}
+   if(s.error){result.className='lab-case-feedback is-review';el('strong','Analyse indisponible — ton texte est conservé.',result);el('p',s.error,result)}
+   const expected=el('div',null,box);expected.hidden=!s.revealed;expected.className='lab-case-feedback lab-case-reference';if(s.revealed){el('strong','Raisonnement de référence',expected);el('p',r.criteria,expected);el('small','Compare toi-même les étapes : ce mode ne note pas ta réponse.',expected)}
+   input.oninput=()=>{s.draft=input.value;s.feedback=null;s.error='';result.replaceChildren();result.className='';analyse.disabled=pending||!s.draft.trim()};
+   actions();
+  }else{
+   const group=el('div',null,box);group.className='lab-answer-options';group.setAttribute('role','group');group.setAttribute('aria-label','Réponses proposées');
+   const choices=m.answers.map((text,i)=>{
+    const btn=labLocalButton(group,text,()=>{s.answer=i;for(let j=0;j<choices.length;j++)choices[j].setAttribute('aria-pressed',String(j===i));validate.disabled=false;},'lab-answer');btn.disabled=s.checked;btn.setAttribute('aria-pressed',String(s.answer===i));return btn;
+   });
+   const result=el('div',null,box);result.setAttribute('aria-live','polite');
+   const validate=labLocalButton(box,'Vérifier ma réponse',()=>{if(s.answer===null)return;s.checked=true;draw()},'lab-main-action');validate.disabled=s.answer===null||s.checked;validate.hidden=s.checked;
+   if(s.checked){result.className='lab-case-feedback '+(s.answer===m.correct?'is-correct':'is-review');el('strong',s.answer===m.correct?'✓ Bien raisonné !':'À retravailler',result);el('p',m.feedback,result);choices[m.correct].classList.add('correct-option');if(s.answer!==m.correct)choices[s.answer].classList.add('wrong-option');actions()}
+  }
  }
- scope.onchange=()=>{index=0;answer=null;checked=false;draw()};draw();
+ scope.onchange=()=>{index=0;draw()};draw();
  return {setScope:id=>{if(labMethod(id)){scope.value=id;scope.onchange()}}};
 }
 function laboratory(root){
@@ -2213,7 +2377,8 @@ function laboratory(root){
  const cards=el('div',null,home);cards.className='lab-home-grid';
  const screen=el('div',null,root);screen.className='lab-screen';screen.hidden=true;
  const crumb=el('div',null,screen);crumb.className='lab-crumb';
- labLocalButton(crumb,'← Laboratoire',()=>go('home'),'secondary compact');
+ let currentView='home',methodDetailOpen=false;
+ const back=labLocalButton(crumb,'← Laboratoire',()=>{if(currentView==='methods'&&methodDetailOpen)controllers.methods.showList();else go('home')},'secondary compact');
  const heading=el('h2',null,screen);heading.className='lab-screen-title';heading.tabIndex=-1;
  const items=[
   ['methods','Les techniques','Principes, résultats, contrôles et limites',LAB_METHODS.length+' fiches'],
@@ -2222,6 +2387,7 @@ function laboratory(root){
   ['cases','Enquêtes scientifiques','Des situations pour vérifier ton raisonnement',LAB_METHODS.length+' cas']
  ];
  const views={},controllers={};
+ function showMethodState(open){methodDetailOpen=open;heading.hidden=currentView==='methods'&&open;back.textContent=heading.hidden?'← Toutes les techniques':'← Laboratoire'}
  for(const [id,title,desc,meta] of items){
   const card=labLocalButton(cards,'',()=>go(id),'lab-home-card lab-'+id);labGlyph(card,id);
   const body=el('span',null,card);body.className='lab-home-card-body';el('strong',title,body);el('span',desc,body);
@@ -2230,21 +2396,160 @@ function laboratory(root){
   const view=el('div',null,screen);view.hidden=true;views[id]=view;
  }
  function go(id,options={}){
-  if(id==='home'){home.hidden=false;screen.hidden=true;home.focus({preventScroll:true});home.scrollIntoView({block:'start'});return;}
-  if(!views[id])return;home.hidden=true;screen.hidden=false;heading.textContent=items.find(x=>x[0]===id)[1];
+  if(id==='home'){currentView='home';showMethodState(false);home.hidden=false;screen.hidden=true;home.focus({preventScroll:true});home.scrollIntoView({block:'start'});return;}
+  if(!views[id])return;currentView=id;showMethodState(false);home.hidden=true;screen.hidden=false;heading.textContent=items.find(x=>x[0]===id)[1];
   for(const [key,view] of Object.entries(views))view.hidden=key!==id;
   if(!controllers[id]){
-   if(id==='methods')controllers[id]=labMethodsView(views[id],go);
+   if(id==='methods')controllers[id]=labMethodsView(views[id],go,showMethodState);
    if(id==='compare')controllers[id]=labCompareView(views[id],go);
    if(id==='tools')controllers[id]=labCalculators(views[id]);
    if(id==='cases')controllers[id]=labCasesView(views[id],go);
   }
-  if(id==='methods'&&options.id)controllers[id].showMethod(options.id);
+  if(id==='methods'){if(options.id)controllers[id].showMethod(options.id);else controllers[id].showList()}
   if(id==='compare'&&options.a)controllers[id].setPair(options.a,options.b);
   if(id==='tools'&&options.id)controllers[id].select(options.id);
   if(id==='cases'&&options.id)controllers[id].setScope(options.id);
-  heading.focus({preventScroll:true});screen.scrollIntoView({block:'start'});
+  if(!heading.hidden)heading.focus({preventScroll:true});screen.scrollIntoView({block:'start'});
  }
+}
+
+const labNumber=v=>{
+ const t=String(v).trim();
+ if(!/^[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[-+]?\d+)?$/i.test(t))throw Error('Nombre invalide : '+t);
+ const n=Number(t.replace(',','.'));if(!Number.isFinite(n))throw Error('Nombre non fini.');return n;
+};
+const labFmt=v=>Number(v.toPrecision(6)).toLocaleString('fr-FR',{maximumSignificantDigits:6});
+function labParseRows(rows,width){
+ const filled=[];
+ rows.forEach((row,i)=>{
+  if(row.every(x=>!String(x).trim()))return;
+  if(row.length!==width||row.some(x=>!String(x).trim()))throw Error('Ligne '+(i+1)+' incomplète : renseigne toutes les mesures ou supprime la ligne.');
+  try{filled.push(row.map(labNumber))}catch(e){throw Error('Ligne '+(i+1)+' : '+e.message)}
+ });
+ if(filled.length>500)throw Error('500 lignes maximum.');
+ return filled;
+}
+function labPasteRows(text,width){
+ const rows=String(text).trim().split(/\r?\n/).filter(x=>x.trim()).map(x=>x.split(x.includes('\t')?'\t':';').map(s=>s.trim()));
+ if(!rows.length||rows.length>500)throw Error('Colle entre 1 et 500 lignes de valeurs.');
+ const parsed=labParseRows(rows,width);
+ if(!parsed.length)throw Error('Aucune valeur.');
+ return rows;
+}
+function labInitialRates(rows,direction){
+ if(!['product','substrate'].includes(direction))throw Error('Précise le type de mesure.');
+ const groups=new Map();
+ for(const [s,t,y] of rows){
+  if(s<0||t<0)throw Error('Concentration de substrat et temps doivent être positifs ou nuls.');
+  if(!groups.has(s))groups.set(s,[]);
+  groups.get(s).push([t,y]);
+ }
+ return [...groups].sort(([a],[b])=>a-b).map(([s,points])=>{
+  if(points.length<3||new Set(points.map(p=>p[0])).size!==points.length)throw Error('[S] = '+labFmt(s)+' : au moins 3 temps distincts par série initiale, sans mélanger les réplicats.');
+  const fit=linkedLinearFit(points),v=fit.slope*(direction==='substrate'?-1:1);
+  if(!Number.isFinite(v)||v<0)throw Error('[S] = '+labFmt(s)+' : pente incompatible avec le sens de mesure choisi.');
+  return {s,v,r2:fit.r2,n:points.length};
+ });
+}
+// A small editable spreadsheet, not a coordinate parser shown by default.
+function labMeasureTable(host,headers,changed){
+ const box=el('div',null,host);box.className='lab-measure-table';
+ const table=el('table',null,box);table.className='lab-data-grid';
+ const head=el('thead',null,table),tr=el('tr',null,head),labels=headers.map(h=>el('th',h,tr));el('th','',tr);
+ const body=el('tbody',null,table);let rows=[];
+ function redraw(values){
+  body.replaceChildren();rows=[];
+  for(const valuesRow of values)addRow(valuesRow);
+ }
+ function values(){return rows.map(r=>r.map(n=>n.value))}
+ function addRow(vals=[]){
+  const row=el('tr',null,body);const fields=headers.map((h,i)=>{
+   const td=el('td',null,row),n=el('input',null,td);n.type='text';n.inputMode='decimal';n.autocomplete='off';n.value=vals[i]??'';n.setAttribute('aria-label',h+' — ligne '+(rows.length+1));n.placeholder='—';n.oninput=changed;return n;
+  });rows.push(fields);
+  const td=el('td',null,row);const remove=labLocalButton(td,'×',()=>{const index=rows.indexOf(fields);if(index<0)return;const next=values();next.splice(index,1);redraw(next.length?next:[[]]);changed()},'secondary lab-row-remove');remove.setAttribute('aria-label','Supprimer la ligne '+rows.length);
+ }
+ const tools=el('div',null,box);tools.className='lab-table-actions';
+ labLocalButton(tools,'+ Ajouter une ligne',()=>{if(rows.length>=500)return;addRow();changed()},'secondary compact');
+ const paste=el('details',null,box);el('summary','Coller un tableau (Excel, Numbers, CSV)',paste);
+ el('small','Colle les données sans en-tête, séparées par une tabulation ou un point-virgule ; les virgules décimales sont acceptées.',paste);
+ const raw=field(paste,'Valeurs à coller','textarea');raw.placeholder=headers.length===2?'0,5\t1,2\n1\t2,1':'0,5\t0\t0\n0,5\t1\t0,1';
+ const error=el('p',null,paste);error.setAttribute('role','status');
+ labLocalButton(paste,'Insérer les valeurs',()=>{try{const next=labPasteRows(raw.value,headers.length),existing=values();if(existing.some(r=>r.some(x=>x.trim()))&&!confirm('Remplacer les mesures déjà saisies dans ce tableau ?'))return;redraw(next);raw.value='';error.textContent='';paste.open=false;changed()}catch(e){error.textContent=e.message}},'secondary');
+ redraw(Array.from({length:headers.length===3?6:5},()=>[]));
+ return {values:()=>labParseRows(values(),headers.length),setHeaders(next){headers=next;labels.forEach((label,i)=>label.textContent=next[i]);rows.forEach((r,j)=>r.forEach((n,i)=>n.setAttribute('aria-label',next[i]+' — ligne '+(j+1))))}};
+}
+function labCurveWorkbench(host){
+ const mode=pick(host,'Outil',[['gibbs','Énergie libre standard de Gibbs'],['eyring','Barrière apparente d’Eyring'],['mmfit','Ajustement Michaelis-Menten'],['linear','Régression linéaire'],['lineweaver','Lineweaver-Burk'],['scatter','Nuage de points']]);
+ const scalar=el('section',null,host),kinetics=el('section',null,host),general=el('section',null,host);
+ const output=el('div',null,host);output.setAttribute('aria-live','polite');output.className='lab-calculation-result';
+ const clear=()=>output.replaceChildren();
+ const control=(parent,label,initial)=>{const n=field(parent,label,'text',initial);n.maxLength=35;n.setAttribute('aria-label',label);n.oninput=clear;return n};
+ const pair=parent=>{const box=el('div',null,parent);box.className='lab-units';return [el('div',null,box),el('div',null,box)]};
+ el('h3','Mesures de cinétique enzymatique',kinetics);
+ const hint=el('p',null,kinetics);
+ const inputMode=pick(kinetics,'Quelles données as-tu ?',[['rates','Concentrations et vitesses initiales déjà calculées'],['time','Mesures au cours du temps (calculer les vitesses)']]);
+ const direct=el('div',null,kinetics),timed=el('div',null,kinetics);
+ const [ds,dv]=pair(direct),sUnit=control(ds,'Unité de concentration [S]','mmol/L'),vUnit=control(dv,'Unité de vitesse v₀','µmol/min');
+ const rates=labMeasureTable(direct,['Concentration [S]','Vitesse initiale v₀'],clear);
+ const [ts,tt]=pair(timed),tSUnit=control(ts,'Unité de concentration initiale [S]','mmol/L'),tUnit=control(tt,'Unité de temps','min');
+ const [ty,td]=pair(timed),measureUnit=control(ty,'Unité de quantité/concentration mesurée','µmol');
+ const direction=pick(td,'Mesure suivie',[['product','Produit formé (croissant)'],['substrate','Substrat consommé (décroissant)']]);
+ el('p','Saisis uniquement la portion initiale linéaire de chaque série (au moins 3 temps distincts par concentration). Une série par concentration ; ne mélange pas plusieurs réplicats. Pour l’absorbance, convertis d’abord le signal en quantité ou concentration.',timed);
+ const timeData=labMeasureTable(timed,['[S] initiale','Temps','Mesure'],clear);
+ function changeUnits(){rates.setHeaders(['[S] ('+sUnit.value+')','v₀ ('+vUnit.value+')']);timeData.setHeaders(['[S] ('+tSUnit.value+')','Temps ('+tUnit.value+')','Mesure ('+measureUnit.value+')']);clear()}
+ for(const n of [sUnit,vUnit,tSUnit,tUnit,measureUnit])n.oninput=changeUnits;
+ direction.onchange=clear;changeUnits();
+ function updateSource(){direct.hidden=inputMode.value!=='rates';timed.hidden=inputMode.value!=='time';clear()}
+ inputMode.onchange=updateSource;updateSource();
+ el('h3','Mes données expérimentales',general);
+ el('p','Indique les grandeurs réellement mesurées, puis entre les valeurs dans leur unité commune.',general);
+ const [gx,gy]=pair(general),xName=control(gx,'Grandeur indépendante','Concentration'),xUnit=control(gx,'Unité de la première grandeur','mmol/L'),yName=control(gy,'Grandeur mesurée','Absorbance'),yUnit=control(gy,'Unité de la seconde grandeur','sans unité');
+ const data=labMeasureTable(general,['Concentration','Absorbance'],clear);
+ const fullLabel=(name,unit)=>unit==='sans unité'?name:name+' ('+unit+')';
+ const updateLabels=()=>{data.setHeaders([fullLabel(xName.value,xUnit.value),fullLabel(yName.value,yUnit.value)]);clear()};
+ for(const n of [xName,xUnit,yName,yUnit])n.oninput=updateLabels;updateLabels();
+ const inputs={};
+ function draw(){
+  clear();const op=mode.value,isScalar=['gibbs','eyring'].includes(op),isKin=['mmfit','lineweaver'].includes(op);
+  scalar.hidden=!isScalar;kinetics.hidden=!isKin;general.hidden=isScalar||isKin;
+  if(isScalar){
+   scalar.replaceChildren();el('h3',op==='gibbs'?'ΔG° à partir de K':'Énergie d’activation libre apparente',scalar);
+   const temperature=field(scalar,'Température','text',inputs.T||'');temperature.inputMode='decimal';
+   const unit=pick(scalar,'Unité de température',[['K','Kelvin (K)'],['C','Degrés Celsius (°C)']]);unit.value=inputs.unit||'K';
+   const k=field(scalar,op==='gibbs'?'Constante d’équilibre K (sans dimension)':'Constante de vitesse (s⁻¹)','text',inputs[op]||'');k.inputMode='decimal';
+   temperature.oninput=()=>{inputs.T=temperature.value;clear()};unit.onchange=()=>{inputs.unit=unit.value;clear()};k.oninput=()=>{inputs[op]=k.value;clear()};
+   button(scalar,'Calculer',()=>{clear();try{const T=labNumber(temperature.value)+(unit.value==='C'?273.15:0),rate=labNumber(k.value);if(T<=0||rate<=0)throw Error('Température absolue et constante doivent être positives.');const v=op==='gibbs'?-8.314462618*T*Math.log(rate)/1000:8.314462618*T*(Math.log(1.380649e-23)+Math.log(T)-Math.log(6.62607015e-34)-Math.log(rate))/1000;if(!Number.isFinite(v))throw Error('Résultat non fini');el('strong',labFmt(v)+' kJ/mol',output);el('p','T = '+labFmt(T)+' K',output);el('small',op==='gibbs'?'ΔG° = −RT ln(K)':'ΔG‡ = RT ln(kB T / hk), coefficient de transmission supposé égal à 1.',output)}catch(e){el('p',e.message,output)}});
+  }
+  hint.textContent=op==='lineweaver'?'Entre [S] et v₀ sans les inverser : BioLab calcule automatiquement 1/[S] et 1/v₀.':'Entre [S] et v₀ : BioLab ajuste directement la courbe de saturation.';
+ }
+ const requireUnit=n=>{const t=n.value.trim();if(!t)throw Error('Précise les grandeurs et unités avant de calculer.');return t};
+ function runCurve(){
+  clear();try{
+   const op=mode.value,kin=['mmfit','lineweaver'].includes(op);let points,x,y,su,vu,ratesUsed=null;
+   if(kin){
+    if(inputMode.value==='time'){su=requireUnit(tSUnit);vu=requireUnit(measureUnit)+'/'+requireUnit(tUnit);ratesUsed=labInitialRates(timeData.values(),direction.value);points=ratesUsed.map(r=>[r.s,r.v])}
+    else{su=requireUnit(sUnit);vu=requireUnit(vUnit);points=rates.values()}
+    x='[S] ('+su+')';y='v₀ ('+vu+')';
+    if(points.length<3||new Set(points.filter(p=>p[0]>0).map(p=>p[0])).size<3)throw Error('Au moins 3 concentrations positives distinctes sont nécessaires.');
+    if(points.some(p=>p[0]<0||p[1]<0))throw Error('Concentrations et vitesses non négatives requises.');
+    if(op==='lineweaver'&&points.some(p=>p[0]===0||p[1]===0))throw Error('Lineweaver-Burk ne peut pas inverser une valeur nulle. Utilise Michaelis-Menten pour conserver ces points.');
+   }else{points=data.values();x=fullLabel(requireUnit(xName),requireUnit(xUnit));y=fullLabel(requireUnit(yName),requireUnit(yUnit))}
+   const desc={op,args:points,manual:true,derived:!!ratesUsed,xLabel:op==='lineweaver'?'1/'+x:x,yLabel:op==='lineweaver'?'1/'+y:y};
+   if(op==='lineweaver'){desc.xLabel='1/[S] (1/('+su+'))';desc.yLabel='1/v₀ (1/('+vu+'))'}
+   const result=op==='mmfit'?linkedMichaelisFit(points):linkedPlotData(desc).fit;
+   if(ratesUsed){const details=el('details',null,output);details.open=true;el('summary','Vitesses initiales calculées',details);const t=el('table',null,details);for(const row of [['[S] ('+su+')','v₀ ('+vu+')','R² pente'],...ratesUsed.map(r=>[labFmt(r.s),labFmt(r.v),r.r2==null?'—':labFmt(r.r2)])]){const tr=el('tr',null,t);row.forEach(c=>el('td',c,tr))}el('small','Pente ajustée sur les temps sélectionnés. R² seul ne garantit pas une mesure de vitesse initiale valide.',details)}
+   if(result){
+    if(kin&&Number.isFinite(result.km)&&Number.isFinite(result.vmax)){const cards=el('div',null,output);cards.className='lab-parameter-grid';for(const [label,val,unit] of [['Km',result.km,su],['Vmax',result.vmax,vu]]){const card=el('div',null,cards);el('small',label,card);el('strong',labFmt(val)+' '+unit,card)}}
+    if(op==='lineweaver'&&(!Number.isFinite(result.km)||!Number.isFinite(result.vmax)))el('p','Pente ou ordonnée à l’origine non positive : Km et Vmax non interprétables pour ce modèle.',output);
+    if(op!=='mmfit'){el('p','Pente = '+labFmt(result.slope)+' ; ordonnée à l’origine = '+labFmt(result.intercept),output);if(op==='lineweaver')el('small','Pente = Km/Vmax ; ordonnée = 1/Vmax. La transformation en inverses modifie la pondération des erreurs.',output)}
+    el('p','R² : '+(result.r2==null?'non défini':labFmt(result.r2)),output);if(result.warning)el('p',result.warning,output);
+   }
+   if(op==='mmfit')linkedRenderKinetics(output,desc);else linkedRenderPlot(output,desc);
+   if(kin)el('small','Km et Vmax dépendent du modèle et des conditions expérimentales. Aucun intervalle de confiance calculé. Vérifie la gamme et les réplicats.',output);
+  }catch(e){output.replaceChildren();el('p',e.message,output)}
+ }
+ button(kinetics,'Calculer et tracer',runCurve);button(general,'Calculer et tracer',runCurve);
+ mode.onchange=draw;draw();
 }
 
 function labCalculators(root){
@@ -2253,7 +2558,7 @@ function labCalculators(root){
  const ids=['stats','exp','bio'],views=[];function select(id){for(const v of views){const active=v.id===id;v.panel.hidden=!active;v.button.classList.toggle('active',active);v.button.setAttribute('aria-pressed',String(active));}}for(const [title,desc] of sections){const id=ids[views.length];const b=labLocalButton(nav,title,()=>select(id));b.setAttribute('aria-pressed','false');el('small',desc,b);const panel=el('div',null,panels);views.push({id,button:b,panel});panel.hidden=true;}
  const pdf=el('details',null,views[0].panel);el('summary','Ajouter un PDF (facultatif)',pdf);const source=field(pdf,'PDF pour extraire des données','file');source.accept='application/pdf';linkedStatsPanel(views[0].panel,source);views[0].panel.querySelector('.td-document').open=true;
  experimentalCalculators(views[1].panel);
- const host=views[2].panel;const mode=pick(host,'Outil',[['gibbs','Énergie libre standard de Gibbs'],['eyring','Barrière apparente d’Eyring'],['mmfit','Ajustement Michaelis-Menten'],['linear','Régression linéaire'],['lineweaver','Lineweaver-Burk'],['scatter','Nuage de points']]);const form=el('section',null,host);function draw(){form.replaceChildren();const op=mode.value;const scalar=['gibbs','eyring'].includes(op);const inputs=scalar?[field(form,'Température (K)','number'),field(form,op==='gibbs'?'Constante d’équilibre K (sans dimension)':'Constante de vitesse (s⁻¹)','number')]:[field(form,'Couples x ; y (un par ligne, mêmes unités pour chaque axe)','textarea')];const out=el('div',null,form);for(const n of inputs)n.addEventListener('input',()=>out.replaceChildren());button(form,'Calculer',()=>{out.replaceChildren();if(scalar){const [T,k]=inputs.map(n=>n.valueAsNumber);if(![T,k].every(x=>Number.isFinite(x)&&x>0))throw Error('Valeurs positives requises.');const v=op==='gibbs'?-8.314462618*T*Math.log(k)/1000:8.314462618*T*(Math.log(1.380649e-23)+Math.log(T)-Math.log(6.62607015e-34)-Math.log(k))/1000;if(!Number.isFinite(v))throw Error('Résultat non fini');el('p',v.toPrecision(6)+' kJ/mol',out);if(op==='eyring')el('small','Coefficient de transmission supposé égal à 1.',out);return;}const points=inputs[0].value.trim().split(/\n/).map(l=>l.split(';').map(x=>{if(!x.trim())throw Error('Valeur manquante');return Number(x.trim().replace(',','.'))}));const d={op,args:points,manual:true};if(op==='mmfit'){const r=linkedMichaelisFit(points);el('p','Km = '+r.km.toPrecision(6)+' ; Vmax = '+r.vmax.toPrecision(6)+' (unités saisies)',out);linkedRenderKinetics(out,d);}else{const r=linkedPlotData(d);if(r.fit)el('p','Pente = '+r.fit.slope.toPrecision(6)+' ; ordonnée = '+r.fit.intercept.toPrecision(6),out);if(r.fit?.km!=null)el('p','Km = '+r.fit.km.toPrecision(6)+' ; Vmax = '+r.fit.vmax.toPrecision(6),out);linkedRenderPlot(out,d);}})}mode.onchange=draw;draw();
+ labCurveWorkbench(views[2].panel);
  return {select};
 }
 
