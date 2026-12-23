@@ -3514,7 +3514,7 @@ function renderCMSlideStudio(root,options){
  el('summary','Visualiser et expérimenter'+(options.diagrams.length?' · '+options.diagrams.length+' schéma(s) enregistré(s)':''),panel);
  let initialized=false;
  panel.addEventListener('toggle',()=>{if(!panel.open||initialized)return;initialized=true;
-  const intro=el('div',null,panel);intro.className='cm-studio-intro';el('p','Décris la notion à visualiser : Gemini construit un nouveau schéma à partir de ta demande.',intro);
+  const intro=el('div',null,panel);intro.className='cm-studio-intro';el('p','Décris la notion à visualiser : Gemini conçoit le schéma et BioLab organise son dessin.',intro);
   const custom=el('details',null,panel);el('summary','Créer un schéma interactif avec Gemini',custom);custom.open=true;
   const topic=field(custom,'Notion à représenter (facultatif)','textarea');topic.rows=2;topic.placeholder='Ex. structure d’une synapse et transmission du signal';topic.maxLength=700;
   const format=pick(custom,'Format du schéma',[['illustration','Illustration biologique interactive'],['auto','Réseau ou chronologie automatique'],['sequence','Étapes / chronologie'],['trajectory','Courbe qualitative / évolution'],['spatial','Compartiments biologiques']]);
@@ -3798,7 +3798,7 @@ function illustrationDraw(root,d){
 }
 
 function diagramDraw(root,d){
- if(d?.illustration){illustrationDraw(root,d);return;}
+ if(d?.illustration){if(d.renderWarning)el('small',String(d.renderWarning).slice(0,300),root);illustrationDraw(root,d);return;}
  if(d?.scene){if(d.renderWarning)el('p',String(d.renderWarning).slice(0,500),root).className='cm-model-insight';const sequence=d.representation==='sequence'&&bioSceneValid(d)&&bioSceneSequence(d);if(sequence)cmSequenceDraw(root,d,sequence);else bioSceneRender(root,d);return;}
  const controls=el('div',null,root), area=el('div',null,root), detail=el('div','Touche un élément pour découvrir son rôle.',root);controls.className='diagram-modes';area.className='diagram-canvas';detail.className='diagram-detail';detail.setAttribute('aria-live','polite');let mode='explore',hidden=new Set(),step=0,chosen=[];
  const byId=new Map(d.nodes.map(n=>[n.id,n]));const ordered=[];const remaining=new Set(d.nodes.map(n=>n.id));while(remaining.size){const id=[...remaining].find(id=>!d.edges.some(e=>e.to===id&&e.from!==id&&remaining.has(e.from)&&e.type!=='association'))||[...remaining][0];ordered.push(byId.get(id));remaining.delete(id)}
