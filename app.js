@@ -1725,7 +1725,7 @@ button(personal,'Expliquer avec mes notes',async()=>{if(!ready||busy)throw Error
  async function adaptiveScience(ids,name,check,report){try{await retryCourseTask(()=>batchScience(ids,name),check,report)}catch(e){check();if(e.betaStop||!/\(504\)$/.test(e.message||'')||ids.length<2)throw e;const mid=Math.ceil(ids.length/2);report('Délai atteint · lot réduit à '+mid+' pages');await adaptiveScience(ids.slice(0,mid),name,check,report);await adaptiveScience(ids.slice(mid),name,check,report);}}
  let pauseCourse=false;const analyzeButton=button(panel,'Analyser l’intégralité du CM',async()=>{if(busy){memoryStatus.textContent='Attends la fin du traitement.';return}if(!consent.checked){memoryStatus.textContent='Coche l’autorisation d’envoi à Gemini.';return}if(!confirm('Analyser le cours et les notes disponibles sur cet appareil ? Les résultats déjà enregistrés seront conservés.'))return;pauseCourse=false;pauseButton.hidden=false;busy=true;file.disabled=true;level.disabled=true;analyzeButton.disabled=true;analyzeButton.textContent='Analyse en cours…';try{await savePersonal();const extra=[];for(const [k,v] of personalRows){if(k!=='course'&&v.text?.trim())extra.push({id:'personal-page:'+k,name:'Notes de diapo · '+k.split(':').pop(),read:async()=>v.text});}const opened=selectedPDF(file);if(opened&&!file._storedPDF)extra.push({id:'opened-pdf:'+hash,name:'PDF ouvert · '+opened.name,read:()=>extractPersonalSource(opened)});let result='';if(!consent.checked||user?.id!==owner)throw Error('Autorisation retirée ou compte changé.');const originalPDF=pdf,originalHash=hash;let count=0,total=0;const visualErrors=[];const visibility=await libraryVisibility();const local=await storedPDFs(c);const visible=r=>!visibility.some(v=>v.item_type==='pdf'&&v.item_id===c.id+':'+r.id);const files=local.filter(visible).map(r=>new File([r.blob],r.name));const missing=(await catalogRows(c)).filter(r=>visible(r)&&!local.some(x=>x.id===r.id));if(opened&&!file._storedPDF)files.push(opened);const seen=new Set();try{const lib=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';for(const f of files){guardScience();if(!consent.checked)throw Error('Autorisation retirée.');const bytes=await f.arrayBuffer();hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');if(seen.has(hash))continue;seen.add(hash);pdf=hash===originalHash&&originalPDF?originalPDF:await lib.getDocument({data:bytes,isEvalSupported:false}).promise;try{const pending=pendingPages();total+=pdf.numPages;for(let i=0;i<pending.length;i+=4){guardScience();if(!consent.checked)throw Error('Autorisation retirée.');info.textContent='Analyse du CM : '+f.name+' · '+(i+1)+'/'+pending.length+' pages restantes';try{await adaptiveScience(pending.slice(i,i+4),f.name,()=>{guardScience();if(pauseCourse||!consent.checked)throw Error('Analyse mise en pause ou autorisation retirée.');},m=>memoryStatus.textContent=f.name+' · '+m);}catch(e){guardScience();if(pauseCourse||!consent.checked||e.betaStop)throw e;if(/\((503|429|504)\)$/.test(e.message||''))throw Error('Analyse suspendue · résultats conservés. '+e.message);visualErrors.push(f.name+' : '+e.message);break;}}count+=pdf.numPages-pendingPages().length;}finally{if(pdf!==originalPDF)await pdf.destroy();}}}finally{pdf=originalPDF;hash=originalHash;if(pdf){info.textContent='Diapo '+n+' / '+pdf.numPages;display();scienceStatus();}}try{result=await runCourseSources(owner,c,courseText(),()=>consent.checked&&!pauseCourse,m=>memoryStatus.textContent=m,extra)}catch(e){if(pauseCourse||!consent.checked||user?.id!==owner||e.betaStop||/\((503|429|504)\)$/.test(e.message||''))throw e;result='Analyse textuelle incomplète : '+e.message;}memoryStatus.textContent=(visualErrors.length||missing.length||count<total||/non conforme|Sources non traitées|incomplète/.test(result)?'Analyse partielle. Relance pour reprendre les éléments manquants.':'Traitements prévus terminés.')+' Consulte la mémoire scientifique. '+(missing.length?'Supports à récupérer : '+missing.map(r=>r.name).join(', ')+'. ':'');}catch(e){memoryStatus.textContent=pauseCourse?'Analyse mise en pause. Relance pour reprendre.':'Analyse interrompue : '+e.message+' — relance pour reprendre.';}finally{pauseButton.hidden=true;busy=false;file.disabled=false;level.disabled=false;analyzeButton.disabled=false;analyzeButton.textContent='Analyser l’intégralité du CM'}});panel.insertBefore(memoryStatus,analyzeButton.nextSibling);const explainButton=button(panel,'Expliquer cette diapo',()=>ask(false));const primaryActions=el('div',null,panel);primaryActions.className='course-primary-actions';panel.insertBefore(primaryActions,analyzeButton);primaryActions.append(explainButton,analyzeButton);panel.prepend(primaryActions);const pauseButton=button(panel,'Mettre en pause',()=>{pauseCourse=true;memoryStatus.textContent='Pause demandée · fin du lot en cours.';});pauseButton.hidden=true;panel.insertBefore(pauseButton,memoryStatus);
 
- async function createSlideDiagram(topic,representation='auto'){
+ async function createSlideDiagram(topic,representation='illustration'){
   if(busy||!ready||!consent.checked||level.value==='socratic')throw Error('Ouvre la diapo en mode explicatif et autorise son envoi.');
   const sourceHash=hash,sourcePage=n,sourceFile=selectedPDF(file),sourceLevel=level.value;
   busy=true;file.disabled=true;level.disabled=true;
@@ -3423,6 +3423,89 @@ function cmSequenceDraw(root,d,ordered){
  function draw(){const n=ordered[step];drawTrend?.(step);buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===step)));detail.replaceChildren();el('strong',n.label+' · '+(step+1)+'/'+ordered.length,detail);el('p',n.description,detail);if(step+1<ordered.length)el('p','Suite : '+d.edges.find(e=>e.from===n.id).label,detail);previous.disabled=step===0;next.disabled=step===ordered.length-1;}
  draw();
 }
+// Illustrated mechanism contract: strict declarative geometry, no generated markup or code.
+// Coordinates are percentages in a schematic canvas, not measured locations.
+const ILL_SHAPES=['oval','rounded','bulb_up','bulb_down','field'];
+const ILL_REGIONS=['cell','organelle','vesicle','space','structure'];
+const ILL_GLYPHS=['protein','complex','dna','rna','ribosome','ion','ligand','metabolite','vesicle','channel','transporter','receptor','pump','membrane_protein','signal','process','filament','chromosome'];
+const ILL_MEMBRANE=['channel','transporter','receptor','pump','membrane_protein'];
+const ILL_RELATIONS={activation:'Activation',inhibition:'Inhibition',association:'Association / liaison',sequence:'Succession',conversion:'Conversion',transport:'Transport',release:'Libération',movement:'Déplacement'};
+const ILL_W=900,ILL_H=720;
+function illustrationPoint(n,r){
+ const x=r.x*ILL_W/100,y=r.y*ILL_H/100,w=r.w*ILL_W/100,h=r.h*ILL_H/100;
+ if(n.anchor==='inside')return {x:x+w*n.x/100,y:y+h*n.y/100,angle:0};
+ // Membrane anchors are attached to a real boundary, not snapped from an arbitrary point.
+ const t=(n.at-50)/50,side=n.anchor,oval=r.shape==='oval';
+ if(oval){
+  const u=side==='top'||side==='bottom'?t:Math.sign(side==='left'?-1:1)*Math.sqrt(1-t*t);
+  const v=side==='left'||side==='right'?t:Math.sign(side==='top'?-1:1)*Math.sqrt(1-t*t);
+  const nx=u/(w/2),ny=v/(h/2);
+  return {x:x+w*(1+u)/2,y:y+h*(1+v)/2,angle:Math.atan2(-nx,ny)*180/Math.PI};
+ }
+ // Rounded/bulb top/bottom edges use the straight central portion. Neck side is excluded by validation.
+ const bx=x+w*(side==='left'?0:side==='right'?1:n.at/100),by=y+h*(side==='top'?0:side==='bottom'?1:n.at/100);
+ return {x:bx,y:by,angle:{top:180,bottom:0,left:90,right:-90}[side]};
+}
+function illustrationValid(d){
+ const txt=(v,m)=>typeof v==='string'&&v.trim().length>0&&v.length<=m&&!/[\r\n]/.test(v);
+ const id=v=>txt(v,32)&&/^[a-zA-Z0-9_-]+$/.test(v);
+ const pct=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100;
+ const i=d?.illustration;
+ if(!i||i.version!==1||!txt(d.title,160)||!txt(d.limitations,600)||!Array.isArray(i.regions)||i.regions.length<1||i.regions.length>7||!Array.isArray(d.nodes)||d.nodes.length<2||d.nodes.length>16||!Array.isArray(d.edges)||d.edges.length>24||!Array.isArray(i.phases)||i.phases.length<1||i.phases.length>8)return false;
+ const regions=new Map(),nodes=new Map(),edges=new Map();
+ for(const r of i.regions){
+  if(!r||!id(r.id)||regions.has(r.id)||!txt(r.label,70)||!ILL_SHAPES.includes(r.shape)||!ILL_REGIONS.includes(r.kind)||!pct(r.x)||!pct(r.y)||!pct(r.w)||!pct(r.h)||r.w<14||r.h<12||r.x<2||r.y<2||r.x+r.w>98||r.y+r.h>98||(r.kind==='space')!==(r.shape==='field'))return false;
+  if(r.parent!==undefined){const p=regions.get(r.parent);if(!p||p.kind==='space'||p.shape!=='rounded'||r.x<p.x+2||r.y<p.y+2||r.x+r.w>p.x+p.w-2||r.y+r.h>p.y+p.h-2)return false;}
+  // Distinct non-nested regions must not overlap. Nested regions are drawn after their parent.
+  for(const other of regions.values()){
+   let cur=r.parent,ancestor=false;while(cur){if(cur===other.id){ancestor=true;break;}cur=regions.get(cur)?.parent;}
+   if(!ancestor&&r.x<other.x+other.w&&r.x+r.w>other.x&&r.y<other.y+other.h&&r.y+r.h>other.y)return false;
+  }
+  regions.set(r.id,r);
+ }
+ for(const n of d.nodes){
+  const r=regions.get(n?.region);
+  if(!n||!id(n.id)||nodes.has(n.id)||!r||!txt(n.label,90)||!txt(n.description,700)||!ILL_GLYPHS.includes(n.glyph)||!['inside','top','bottom','left','right'].includes(n.anchor))return false;
+  if(n.cargo!==undefined&&(n.glyph!=='vesicle'||!txt(n.cargo,70)))return false;
+  if(n.anchor==='inside'){
+   if(ILL_MEMBRANE.includes(n.glyph)||!pct(n.x)||!pct(n.y)||n.x<12||n.x>88||n.y<12||n.y>88)return false;
+   if(r.shape==='oval'&&Math.pow((n.x-50)/50,2)+Math.pow((n.y-50)/50,2)>.72)return false;
+   if(r.shape==='bulb_up'&&n.y<30||r.shape==='bulb_down'&&n.y>70)return false;
+   // Nodes assigned to parent must not appear inside a separately drawn child.
+   const pos=illustrationPoint(n,r);
+   for(const child of regions.values())if(child.parent===r.id&&pos.x>=child.x*ILL_W/100&&pos.x<=(child.x+child.w)*ILL_W/100&&pos.y>=child.y*ILL_H/100&&pos.y<=(child.y+child.h)*ILL_H/100)return false;
+  }else{
+   if(!ILL_MEMBRANE.includes(n.glyph)||!['cell','organelle','vesicle'].includes(r.kind)||!pct(n.at)||n.at<22||n.at>78)return false;
+   if(r.shape==='bulb_up'&&n.anchor!=='bottom'||r.shape==='bulb_down'&&n.anchor!=='top')return false;
+  }
+  const point=illustrationPoint(n,r);
+  for(const other of nodes.values()){const q=illustrationPoint(other,regions.get(other.region));if(Math.hypot(point.x-q.x,point.y-q.y)<28)return false;}
+  nodes.set(n.id,n);
+ }
+ const edgeKeys=new Set();
+ for(const e of d.edges){
+  if(!e||!id(e.id)||edges.has(e.id)||!nodes.has(e.from)||!nodes.has(e.to)||e.from===e.to||!Object.hasOwn(ILL_RELATIONS,e.type)||!txt(e.label,400))return false;
+  const a=nodes.get(e.from),b=nodes.get(e.to),key=[e.from,e.to,e.type,e.via??''].join('|');if(edgeKeys.has(key))return false;edgeKeys.add(key);
+  if(e.type==='transport'){
+   const v=nodes.get(e.via),r=v&&regions.get(v.region);
+   if(!v||!r||!['channel','transporter','pump','membrane_protein'].includes(v.glyph)||v.anchor==='inside'||a.anchor!=='inside'||b.anchor!=='inside'||a.label.trim().toLocaleLowerCase()!==b.label.trim().toLocaleLowerCase())return false;
+   const ar=regions.get(a.region),br=regions.get(b.region),inside=a.region===r.id?ar:b.region===r.id?br:null,outer=a.region===r.id?br:b.region===r.id?ar:null;
+   if(!inside||!outer||outer.id===r.id||!(r.parent===outer.id||!r.parent&&outer.kind==='space'))return false;
+   if(outer.kind==='space'){const q=illustrationPoint(v,r),x=outer.x*ILL_W/100,y=outer.y*ILL_H/100,w=outer.w*ILL_W/100,h=outer.h*ILL_H/100;const distance=Math.hypot(Math.max(x-q.x,0,q.x-x-w),Math.max(y-q.y,0,q.y-y-h));if(distance>45)return false;}
+   // An extracellular field may represent the outside of multiple cells but cannot stand in for a remote membrane.
+  }else if(e.via!==undefined)return false;
+  if(e.type==='movement'&&(a.region!==b.region||a.label.trim().toLocaleLowerCase()!==b.label.trim().toLocaleLowerCase()))return false;
+  if(e.type==='release'&&!(a.glyph==='vesicle'&&['ligand','ion','metabolite','protein'].includes(b.glyph)&&a.region!==b.region))return false;
+  edges.set(e.id,e);
+ }
+ const phaseIds=new Set();
+ for(const p of i.phases){
+  if(!p||!id(p.id)||phaseIds.has(p.id)||!txt(p.title,75)||!txt(p.description,700)||!Array.isArray(p.nodes)||!Array.isArray(p.edges)||p.nodes.length<1||p.nodes.length>16||p.edges.length>24||new Set(p.nodes).size!==p.nodes.length||new Set(p.edges).size!==p.edges.length||p.nodes.some(k=>!nodes.has(k))||p.edges.some(k=>!edges.has(k)))return false;
+  phaseIds.add(p.id);
+ }
+ return true;
+}
+
 function cmSlideDiagrams(notes,hash,page){
  return notes.filter(r=>r.title?.startsWith('Schéma · ')).flatMap(r=>{try{const d=validateDiagram(JSON.parse(r.content));return d.slideSource?.hash===hash&&d.slideSource?.page===page?[d]:[]}catch{return []}});
 }
@@ -3433,11 +3516,11 @@ function renderCMSlideStudio(root,options){
  panel.addEventListener('toggle',()=>{if(!panel.open||initialized)return;initialized=true;
   const intro=el('div',null,panel);intro.className='cm-studio-intro';el('p','Décris la notion à visualiser : Gemini construit un nouveau schéma à partir de ta demande.',intro);
   const custom=el('details',null,panel);el('summary','Créer un schéma interactif avec Gemini',custom);custom.open=true;
-  const topic=field(custom,'Notion à représenter (facultatif)','textarea');topic.rows=2;topic.placeholder='Ex. pourquoi le Km apparent augmente';topic.maxLength=700;
-  const format=pick(custom,'Format du schéma',[['auto','Choix automatique'],['sequence','Étapes / chronologie'],['trajectory','Courbe qualitative / évolution'],['spatial','Compartiments biologiques']]);
+  const topic=field(custom,'Notion à représenter (facultatif)','textarea');topic.rows=2;topic.placeholder='Ex. structure d’une synapse et transmission du signal';topic.maxLength=700;
+  const format=pick(custom,'Format du schéma',[['illustration','Illustration biologique interactive'],['auto','Réseau ou chronologie automatique'],['sequence','Étapes / chronologie'],['trajectory','Courbe qualitative / évolution'],['spatial','Compartiments biologiques']]);
   el('small','Une demande IA à ton initiative. La diapo et le contexte du cours sont transmis après autorisation. Pour une notion hors du support, Gemini doit signaler le complément. Schéma qualitatif à vérifier.',custom);
   const state=el('p','',custom);state.setAttribute('role','status');
-  button(custom,'Générer et enregistrer',async()=>{const requestedFormat=format.value;try{const d=await options.generate(topic.value.trim(),requestedFormat);if(!panel.isConnected)return;options.diagrams.unshift(d);drawSaved();state.textContent='Schéma enregistré pour cette diapo et dans Schémas.';saved.firstElementChild.open=true;}catch(e){if(!panel.isConnected)return;if(format.value===requestedFormat&&requestedFormat!=='sequence'&&/Scène biologique incohérente|Évolution qualitative (?:non conforme|indisponible)/.test(e.message||'')){format.value='sequence';state.textContent='Le premier schéma n’a pas passé le contrôle. Le format Étapes / chronologie est sélectionné : relance si tu souhaites une chronologie (nouvel appel IA).';}else state.textContent=e.message;}});
+  button(custom,'Générer et enregistrer',async()=>{const requestedFormat=format.value;try{const d=await options.generate(topic.value.trim(),requestedFormat);if(!panel.isConnected)return;options.diagrams.unshift(d);drawSaved();state.textContent='Schéma enregistré pour cette diapo et dans Schémas.';saved.firstElementChild.open=true;}catch(e){if(!panel.isConnected)return;if(format.value===requestedFormat&&requestedFormat!=='sequence'&&requestedFormat!=='illustration'&&/Scène biologique incohérente|Évolution qualitative (?:non conforme|indisponible)/.test(e.message||'')){format.value='sequence';state.textContent='Le premier schéma n’a pas passé le contrôle. Le format Étapes / chronologie est sélectionné : relance si tu souhaites une chronologie (nouvel appel IA).';}else state.textContent=e.message;}});
   const saved=el('div',null,panel);const drawSaved=()=>{
    saved.replaceChildren();for(const d of options.diagrams){const box=el('details',null,saved);el('summary',d.title+' · schéma IA enregistré',box);let shown=false;box.addEventListener('toggle',()=>{if(box.open&&!shown){shown=true;diagramDraw(box,d)}})}
   };drawSaved();
@@ -3447,11 +3530,11 @@ function renderCMSlideStudio(root,options){
  });return panel;
 }
 
-function validateDiagram(d){if(d?.scene){if(!bioSceneValid(d)||d.representation==='sequence'&&!bioSceneSequence(d)||d.trajectory!==undefined&&(d.representation!=='sequence'||!bioSceneTrajectory(d,bioSceneSequence(d))))throw Error('Scène biologique invalide');return d;}if(!d||typeof d.title!=='string'||!Array.isArray(d.nodes)||d.nodes.length<2||d.nodes.length>20||!Array.isArray(d.edges)||d.edges.length>50)throw Error('Schéma invalide');const ids=new Set();for(const n of d.nodes){if(typeof n.id!=='string'||!n.id||ids.has(n.id)||typeof n.label!=='string'||!n.label.trim()||typeof n.description!=='string')throw Error('Élément invalide');ids.add(n.id)}for(const e of d.edges)if(!ids.has(e.from)||!ids.has(e.to)||!['activation','inhibition','association','sequence'].includes(e.type)||typeof e.label!=='string')throw Error('Lien invalide');return d}
+function validateDiagram(d){if(d?.illustration){if(!illustrationValid(d))throw Error('Illustration biologique invalide');return d;}if(d?.scene){if(!bioSceneValid(d)||d.representation==='sequence'&&!bioSceneSequence(d)||d.trajectory!==undefined&&(d.representation!=='sequence'||!bioSceneTrajectory(d,bioSceneSequence(d))))throw Error('Scène biologique invalide');return d;}if(!d||typeof d.title!=='string'||!Array.isArray(d.nodes)||d.nodes.length<2||d.nodes.length>20||!Array.isArray(d.edges)||d.edges.length>50)throw Error('Schéma invalide');const ids=new Set();for(const n of d.nodes){if(typeof n.id!=='string'||!n.id||ids.has(n.id)||typeof n.label!=='string'||!n.label.trim()||typeof n.description!=='string')throw Error('Élément invalide');ids.add(n.id)}for(const e of d.edges)if(!ids.has(e.from)||!ids.has(e.to)||!['activation','inhibition','association','sequence'].includes(e.type)||typeof e.label!=='string')throw Error('Lien invalide');return d}
 async function saveDiagram(c,d){validateDiagram(d);await query(db.from('notes').insert({chapter_id:c.id,title:'Schéma · '+d.title.slice(0,120),content:JSON.stringify(d)}))}
 async function scopedChapters(root,cs,draw){const subjects=await allRows('subjects','id,name');subjects.sort((a,b)=>a.name.localeCompare(b.name));const ue=pick(root,'Matière',[['','Toutes les matières'],...subjects.map(x=>[x.id,x.name])]);const ch=pick(root,'Cours',[['','Tous les cours']]);const area=el('div',null,root);function fill(){ch.replaceChildren();for(const [v,t] of [['','Tous les cours'],...cs.filter(c=>!ue.value||c.subject_id===ue.value).map(c=>[c.id,c.title])]){const o=el('option',t,ch);o.value=v}}function show(){area.replaceChildren();draw(area,cs.filter(c=>(!ue.value||c.subject_id===ue.value)&&(!ch.value||c.id===ch.value)),subjects)}ue.onchange=()=>{fill();show()};ch.onchange=show;fill();show()}
 async function diagramIndex(root){const cs=await allRows('chapters','*');cs.sort((a,b)=>a.title.localeCompare(b.title));const ns=await allRows('notes','id,chapter_id',q=>q.like('title','Schéma · %'));let ws=[];try{ws=await allRows('workshops','id,chapter_id')}catch(e){el('p','Ateliers indisponibles : '+e.message,root)}await scopedChapters(root,cs,(area,selected,subjects)=>{for(const c of selected){const a=el('article',null,area);el('small',subjects.find(x=>x.id===c.subject_id)?.name||'Matière',a);el('h3',c.title,a);el('p',ns.filter(n=>n.chapter_id===c.id).length+' carte(s) IA · '+ws.filter(n=>n.chapter_id===c.id).length+' atelier(s)',a);button(a,'Atelier',()=>{page='Mes cours';chapter=c;lastChapterId=c.id;chapterTab='Schémas';return render()})}if(!selected.length)el('p','Aucun cours dans cette sélection.',area)})}
-async function diagramWorkshop(root,c){const shell=el('section',null,root);shell.className='diagram-studio';el('small','EXPLORATION DES MÉCANISMES',shell);el('h2','Schémas interactifs',shell);el('p',c.title+' · Explore les interactions et les cascades moléculaires.',shell);await workshopLibrary(shell,c);const a=el('details',null,shell);a.className='diagram-create';el('summary','Créer ou retrouver un schéma Gemini',a);const notes=await query(db.from('notes').select('*').eq('chapter_id',c.id));const memories=notes.filter(x=>x.title.startsWith('Mémoire du chapitre · '));const topic=field(a,'Que souhaites-tu visualiser ?','textarea');topic.placeholder='Ex : Comment la rétroaction positive permet-elle la bistabilité ?';topic.rows=3;const kind=pick(a,'Type de représentation',[['cascade','Cascade moléculaire'],['steps','Mécanisme étape par étape'],['trajectory','Courbe qualitative / évolution'],['structure','Organisation biologique'],['compare','Comparaison'],['map','Carte conceptuelle']]);const level=pick(a,'Niveau de détail',[['L3','Licence L3'],['simple','Simplifié'],['advanced','Approfondi']]);const source=pick(a,'Mémoire du cours',[['','Choisir…'],['all','Toutes les mémoires du chapitre'],...memories.map(x=>[x.id,x.title])]);const consent=el('input',null,a);consent.type='checkbox';consent.style.width='auto';el('span',' J’autorise l’envoi de cette mémoire et de ma demande à Gemini.',a);button(a,'Générer un schéma',async()=>{if(!topic.value.trim())throw Error('Indique le mécanisme précis à représenter.');if(!consent.checked||!source.value)throw Error('Analyse d’abord le chapitre dans Comprendre et autorise l’envoi.');const selected=source.value==='all'?memories:memories.filter(x=>x.id===source.value);if(!selected.length)throw Error('Aucune mémoire disponible.');const memory=selected.map(x=>x.title+'\n'+JSON.parse(x.content).memory).join('\n\n');if(memory.length>20000)throw Error('Mémoires trop longues pour une requête : choisis un document.');const r=await aiRequest({action:'diagram',sceneContract:1,representation:kind.value==='steps'?'sequence':kind.value==='trajectory'?'trajectory':'auto',memory:await enrichedStudyMemory(c,memory,topic.value,20000),topic:topic.value.trim().slice(0,850),kind:kind.value,level:level.value});await saveDiagram(c,{...r.diagram,kind:kind.value});await render()});el('p','Les schémas sont des propositions IA à vérifier dans le cours. Les liens ne constituent pas un modèle prédictif validé.',a);for(const note of notes.filter(x=>x.title.startsWith('Schéma · '))){let d;try{d=validateDiagram(JSON.parse(note.content))}catch{continue}const b=el('article',null,a);el('h3',d.title,b);if(d.slideSource?.page)el('small','Lié à une diapo du PDF · page '+d.slideSource.page,b);diagramDraw(b,d);const edit=el('details',null,b);el('summary','Modifier les éléments et les liens (JSON)',edit);const t=field(edit,'Données du schéma','textarea',JSON.stringify(d,null,2));t.rows=12;button(edit,'Enregistrer les modifications',async()=>{const v=validateDiagram(JSON.parse(t.value));await query(db.from('notes').update({title:'Schéma · '+v.title.slice(0,120),content:JSON.stringify(v)}).eq('id',note.id));await render()});button(b,'Supprimer',async()=>{if(confirm('Supprimer ce schéma ?')){await query(db.from('notes').delete().eq('id',note.id));await render()}})}const lab=el('article',null,a);el('h3','Laboratoires existants',lab);for(const [id,title] of [['biofilms','Biofilms'],['sporulation','Sporulation']])button(lab,title,()=>{const f=el('iframe',null,lab);f.title=title;f.src=id+'.html';f.style.width='100%';f.style.height='75vh'})}
+async function diagramWorkshop(root,c){const shell=el('section',null,root);shell.className='diagram-studio';el('small','EXPLORATION DES MÉCANISMES',shell);el('h2','Schémas interactifs',shell);el('p',c.title+' · Explore les interactions et les cascades moléculaires.',shell);await workshopLibrary(shell,c);const a=el('details',null,shell);a.className='diagram-create';el('summary','Créer ou retrouver un schéma Gemini',a);const notes=await query(db.from('notes').select('*').eq('chapter_id',c.id));const memories=notes.filter(x=>x.title.startsWith('Mémoire du chapitre · '));const topic=field(a,'Que souhaites-tu visualiser ?','textarea');topic.placeholder='Ex : Comment la rétroaction positive permet-elle la bistabilité ?';topic.rows=3;const kind=pick(a,'Type de représentation',[['illustration','Illustration biologique interactive'],['cascade','Cascade moléculaire'],['steps','Mécanisme étape par étape'],['trajectory','Courbe qualitative / évolution'],['structure','Organisation biologique'],['compare','Comparaison'],['map','Carte conceptuelle']]);const level=pick(a,'Niveau de détail',[['L3','Licence L3'],['simple','Simplifié'],['advanced','Approfondi']]);const source=pick(a,'Mémoire du cours',[['','Choisir…'],['all','Toutes les mémoires du chapitre'],...memories.map(x=>[x.id,x.title])]);const consent=el('input',null,a);consent.type='checkbox';consent.style.width='auto';el('span',' J’autorise l’envoi de cette mémoire et de ma demande à Gemini.',a);button(a,'Générer un schéma',async()=>{if(!topic.value.trim())throw Error('Indique le mécanisme précis à représenter.');if(!consent.checked||!source.value)throw Error('Analyse d’abord le chapitre dans Comprendre et autorise l’envoi.');const selected=source.value==='all'?memories:memories.filter(x=>x.id===source.value);if(!selected.length)throw Error('Aucune mémoire disponible.');const memory=selected.map(x=>x.title+'\n'+JSON.parse(x.content).memory).join('\n\n');if(memory.length>20000)throw Error('Mémoires trop longues pour une requête : choisis un document.');const r=await aiRequest({action:'diagram',sceneContract:1,representation:kind.value==='illustration'?'illustration':kind.value==='steps'?'sequence':kind.value==='trajectory'?'trajectory':'auto',memory:await enrichedStudyMemory(c,memory,topic.value,20000),topic:topic.value.trim().slice(0,850),kind:kind.value,level:level.value});await saveDiagram(c,{...r.diagram,kind:kind.value});await render()});el('p','Les schémas sont des propositions IA à vérifier dans le cours. Les liens ne constituent pas un modèle prédictif validé.',a);for(const note of notes.filter(x=>x.title.startsWith('Schéma · '))){let d;try{d=validateDiagram(JSON.parse(note.content))}catch{continue}const b=el('article',null,a);el('h3',d.title,b);if(d.slideSource?.page)el('small','Lié à une diapo du PDF · page '+d.slideSource.page,b);diagramDraw(b,d);const edit=el('details',null,b);el('summary','Modifier les éléments et les liens (JSON)',edit);const t=field(edit,'Données du schéma','textarea',JSON.stringify(d,null,2));t.rows=12;button(edit,'Enregistrer les modifications',async()=>{const v=validateDiagram(JSON.parse(t.value));await query(db.from('notes').update({title:'Schéma · '+v.title.slice(0,120),content:JSON.stringify(v)}).eq('id',note.id));await render()});button(b,'Supprimer',async()=>{if(confirm('Supprimer ce schéma ?')){await query(db.from('notes').delete().eq('id',note.id));await render()}})}const lab=el('article',null,a);el('h3','Laboratoires existants',lab);for(const [id,title] of [['biofilms','Biofilms'],['sporulation','Sporulation']])button(lab,title,()=>{const f=el('iframe',null,lab);f.title=title;f.src=id+'.html';f.style.width='100%';f.style.height='75vh'})}
 // Local symbolic glyph library: no generated SVG or executable AI content.
 // Conservative label-based specialization, compatible with existing saved diagrams.
 function diagramGlyphKind(n){
@@ -3616,7 +3699,106 @@ function bioSceneRender(root,d){
  setMode('all');
 }
 
+function illustrationDraw(root,d){
+ if(!illustrationValid(d)){el('p','Illustration non conforme : affichage indisponible.',root);return;}
+ const ill=d.illustration,regionMap=new Map(ill.regions.map(r=>[r.id,r])),byId=new Map(d.nodes.map(n=>[n.id,n])),edgeMap=new Map(d.edges.map(e=>[e.id,e]));
+ const pos=new Map(d.nodes.map(n=>[n.id,illustrationPoint(n,regionMap.get(n.region))]));
+ const W=ILL_W,H=ILL_H,ns='http://www.w3.org/2000/svg',uid='ill'+Math.random().toString(36).slice(2);
+ const panel=el('section',null,root);panel.className='ill-studio';
+ el('small','Illustration IA qualitative · non à l’échelle · à vérifier dans le cours',panel);
+ const nav=el('div',null,panel);nav.className='cm-model-nav';
+ const view=el('div',null,panel);view.className='ill-view';
+ const info=el('div',null,panel);info.className='cm-model-insight';info.setAttribute('aria-live','polite');
+ const phaseTabs=el('div',null,panel);phaseTabs.className='ill-phases';
+ const legend=el('details',null,panel);el('summary','Tous les acteurs et leurs rôles',legend);const actorGrid=el('div',null,legend);actorGrid.className='ill-actors';
+ const relationList=el('details',null,panel);el('summary','Signification des flèches',relationList);
+ if(!d.edges.length)el('p','Aucune interaction déclarée.',relationList);
+ el('small','Limites : '+d.limitations,panel).className='ill-limit';
+ let phase=0,mode='phase',zoom=false,selected=null;
+ const phases=ill.phases,colors={activation:'#17754f',inhibition:'#b63d48',association:'#536678',sequence:'#54718e',conversion:'#a65b20',transport:'#1769a8',release:'#ad6823',movement:'#1769a8'};
+ function details(title,body,extra=''){info.replaceChildren();el('strong',title,info);el('p',body,info);if(extra)el('small',extra,info);}
+ function nodeDetail(n){selected=n.id;details(n.label,n.description,regionMap.get(n.region).label+(n.cargo?' · Contenu : '+n.cargo:'')+' · '+d.edges.filter(e=>e.from===n.id||e.to===n.id||e.via===n.id).map(e=>e.label).join(' · '));}
+ function edgeDetail(e){details(ILL_RELATIONS[e.type]+' : '+byId.get(e.from).label+' → '+byId.get(e.to).label,e.label,e.via?'Via '+byId.get(e.via).label:'');}
+ function showPhase(i){mode='phase';phase=Math.max(0,Math.min(phases.length-1,i));selected=null;draw();details((phase+1)+' / '+phases.length+' · '+phases[phase].title,phases[phase].description);}
+ const explore=button(nav,'Vue complète',()=>{mode='all';selected=null;draw();details('Explore le schéma','Touche une structure, un acteur ou une flèche pour afficher son rôle.');});
+ const prev=button(nav,'← Précédent',()=>showPhase(phase-1)),next=button(nav,'Suivant →',()=>showPhase(phase+1));
+ const scale=button(nav,'Agrandir',()=>{zoom=!zoom;scale.textContent=zoom?'Ajuster':'Agrandir';draw();});
+ const tabButtons=phases.map((p,i)=>button(phaseTabs,(i+1)+'. '+p.title,()=>showPhase(i)));
+ d.nodes.forEach((n,i)=>{const b=button(actorGrid,(i+1)+'. '+n.label,()=>{nodeDetail(n);draw();});b.classList.add('secondary');});
+ d.edges.forEach(e=>{const b=button(relationList,ILL_RELATIONS[e.type]+' · '+e.label,()=>edgeDetail(e));b.classList.add('secondary');});
+ const split=(s,m=18)=>{const words=String(s).split(/\s+/),lines=[];for(const w of words.flatMap(w=>w.match(new RegExp('.{1,'+m+'}','gu'))||[])){if(lines.length&&lines.at(-1).length+w.length+1<=m)lines[lines.length-1]+=' '+w;else lines.push(w);}return lines.length>2?[lines[0],lines[1].slice(0,m-1)+'…']:lines;};
+ function draw(){
+  const p=phases[phase],activeNodes=new Set(p.nodes),activeEdges=new Set(p.edges);
+  for(const key of activeEdges){const e=edgeMap.get(key);activeNodes.add(e.from);activeNodes.add(e.to);if(e.via)activeNodes.add(e.via);}
+  tabButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(mode==='phase'&&i===phase)));explore.setAttribute('aria-pressed',String(mode==='all'));prev.disabled=mode==='phase'&&phase===0;next.disabled=mode==='phase'&&phase===phases.length-1;
+  view.replaceChildren();const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('role','group');svg.setAttribute('aria-label',d.title+' ; '+(mode==='phase'?p.title:'vue complète'));svg.style.width=zoom?W+'px':'100%';svg.style.maxWidth=zoom?'none':'100%';view.append(svg);
+  const make=(tag,attrs={},parent=svg,t)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(t!==undefined)n.textContent=t;parent.append(n);return n;};
+  const text=(x,y,t,parent=svg,extra={})=>make('text',{x,y,fill:'#203f39','text-anchor':'middle','font-size':15,'font-family':'system-ui,sans-serif',...extra},parent,t);
+  const activate=(g,fn)=>{g.style.cursor='pointer';g.onclick=fn;g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn();}};};
+  const defs=make('defs');for(const [type,color] of Object.entries(colors)){if(type==='association')continue;const marker=make('marker',{id:uid+type,markerWidth:12,markerHeight:12,refX:9,refY:6,orient:'auto',markerUnits:'userSpaceOnUse'},defs);make('path',{d:type==='inhibition'?'M9 0 V12':'M1 1 L9 6 L1 11 Z',stroke:color,fill:type==='inhibition'?'none':color,'stroke-width':2},marker);}
+  make('rect',{x:0,y:0,width:W,height:H,rx:16,fill:'#fcfefd'});
+  const shades=['#dcefe5','#e7e2f5','#daeaf5','#f5e7cc','#e2f0f0','#f4e3df','#e8efda'];
+  const reserved=[];
+  ill.regions.forEach((r,idx)=>{
+   const x=r.x*W/100,y=r.y*H/100,w=r.w*W/100,h=r.h*H/100,mem=['cell','organelle','vesicle'].includes(r.kind),g=make('g',{role:'button',tabindex:0,'aria-label':r.label});
+   const geom=r.shape==='oval'?['ellipse',{cx:x+w/2,cy:y+h/2,rx:w/2,ry:h/2}]:r.shape==='bulb_up'||r.shape==='bulb_down'?['path',{d:'M'+(x+w*.39)+' '+y+' L'+(x+w*.61)+' '+y+' L'+(x+w*.61)+' '+(y+h*.16)+' Q'+(x+w)+' '+(y+h*.19)+' '+(x+w)+' '+(y+h*.57)+' L'+(x+w)+' '+(y+h*.72)+' Q'+(x+w)+' '+(y+h)+' '+(x+w*.78)+' '+(y+h)+' L'+(x+w*.22)+' '+(y+h)+' Q'+x+' '+(y+h)+' '+x+' '+(y+h*.72)+' L'+x+' '+(y+h*.57)+' Q'+x+' '+(y+h*.19)+' '+(x+w*.39)+' '+(y+h*.16)+' Z',...(r.shape==='bulb_down'?{transform:'translate(0 '+(2*y+h)+') scale(1 -1)'}:{})}]:['rect',{x,y,width:w,height:h,rx:r.shape==='field'?8:Math.min(24,w*.12,h*.12)}];
+   const fill=r.kind==='space'?'#f0f6fb':shades[idx%shades.length],stroke=r.kind==='space'?'#c5dae6':'#568878';
+   make(geom[0],{...geom[1],fill,stroke,'stroke-width':mem?6:1.6,...(r.kind==='space'?{'stroke-dasharray':'5 5'}:{})},g);
+   if(mem)make(geom[0],{...geom[1],fill:'none',stroke:'#9bc3b2','stroke-width':2.2,'pointer-events':'none'},g);
+   const lines=split(r.label,26),ly=r.shape==='bulb_up'?y+h*.31:r.shape==='oval'?y+h*.16:r.shape==='bulb_down'?y+36:y+22,lx=r.shape==='bulb_up'?x+w*.30:r.shape==='oval'?x+w/2:r.shape==='bulb_down'?x+25:x+13;
+   lines.forEach((t,i)=>text(lx,ly+i*17,t,g,{'text-anchor':r.shape==='oval'||r.shape==='bulb_up'?'middle':'start','font-weight':750,'font-size':16,'stroke':'#fff','stroke-width':2,'paint-order':'stroke'}));
+   const lw=Math.min(w,Math.max(...lines.map(l=>l.length))*8+12);reserved.push({x:r.shape==='oval'||r.shape==='bulb_up'?lx-lw/2:lx,y:ly-17,w:lw,h:lines.length*17});
+   activate(g,()=>details(r.label,({cell:'Compartiment cellulaire',organelle:'Compartiment organellaire',vesicle:'Compartiment vésiculaire',space:'Espace représenté',structure:'Structure biologique'})[r.kind]+'.', 'Les dimensions et formes sont symboliques.'));
+  });
+  const pointAlong=(a,b,k)=>{const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;return {x:a.x+dx*k/len,y:a.y+dy*k/len};};
+  const edgeLayer=make('g');
+  for(const e of d.edges){
+   const a=pos.get(e.from),b=pos.get(e.to),active=mode==='all'||activeEdges.has(e.id),color=colors[e.type],distance=Math.hypot(a.x-b.x,a.y-b.y),start=pointAlong(a,b,Math.min(24,distance*.25)),end=pointAlong(b,a,Math.min(27,distance*.25));
+   if(Math.hypot(a.x-b.x,a.y-b.y)<12)continue;
+   const g=make('g',{role:'button',tabindex:0,'aria-label':ILL_RELATIONS[e.type]+' · '+e.label,opacity:active?1:.13},edgeLayer);
+   const via=e.via?pos.get(e.via):null;
+   let path='M'+start.x+' '+start.y+' L'+end.x+' '+end.y;
+   if(via){const s=pointAlong(a,via,Math.min(24,Math.hypot(a.x-via.x,a.y-via.y)*.45)),z=pointAlong(b,via,Math.min(27,Math.hypot(b.x-via.x,b.y-via.y)*.45));path='M'+s.x+' '+s.y+' L'+via.x+' '+via.y+' L'+z.x+' '+z.y;}
+   make('path',{d:path,stroke:'#fff','stroke-width':6,fill:'none','stroke-linecap':'round'},g);
+   make('path',{d:path,stroke:color,'stroke-width':active?3.5:2,fill:'none','stroke-linecap':'round','stroke-dasharray':e.type==='association'?'4 5':e.type==='sequence'?'8 5':e.type==='movement'||e.type==='release'?'7 3':'none',...(e.type==='association'?{}:{'marker-end':'url(#'+uid+e.type+')'})},g);
+   make('path',{d:path,stroke:'transparent','stroke-width':20,fill:'none'},g);activate(g,()=>edgeDetail(e));
+  }
+  const glyphPalette={protein:'#75b6a8',complex:'#ad99cc',dna:'#8e82c5',rna:'#dc966a',ribosome:'#c2a8d7',ion:'#f2bd61',ligand:'#e79e82',metabolite:'#8bb8d7',vesicle:'#eace87',process:'#c1d5cd',channel:'#65b3b0',transporter:'#65b3b0',receptor:'#87adc9',pump:'#65b3b0',membrane_protein:'#82b3a5',signal:'#f0b34c',filament:'#71a9ad',chromosome:'#8e82c5'};
+  const glyphLayer=make('g'),labelLayer=make('g');
+  for(const [idx,n] of d.nodes.entries()){
+   const q=pos.get(n.id),active=mode==='all'||activeNodes.has(n.id)||selected===n.id,stroke='#325e59',color=glyphPalette[n.glyph],g=make('g',{transform:'translate('+q.x+' '+q.y+')',role:'button',tabindex:0,'aria-label':n.label,opacity:active?1:.37},glyphLayer);
+   const symbol=make('g',{transform:'rotate('+q.angle+')'},g),S=(tag,attrs={})=>make(tag,{fill:color,stroke,'stroke-width':1.8,...attrs},symbol);
+   S('circle',{r:30,fill:'none',stroke:selected===n.id?'#7256a5':'none','stroke-width':3,'pointer-events':'all'});
+   if(n.glyph==='vesicle'){S('circle',{r:22,fill:'#fff2d6'});S('circle',{r:17,fill:'none',stroke:'#d6a858'});if(n.cargo){for(const [cx,cy] of [[-7,-3],[7,2],[-2,8]])S('circle',{cx,cy,r:3.6,fill:'#cb815c'});}}
+   else if(n.glyph==='channel'){for(const sign of [-1,1])S('path',{d:'M-16 -23 Q-28 -7 -16 0 Q-27 12 -16 23 L-5 23 Q-13 0 -5 -23 Z',transform:'scale('+sign+' 1)'});}
+   else if(n.glyph==='receptor'){S('path',{d:'M-19 22 Q-8 30 0 12 Q8 30 19 22 L12 -20 Q0 -26 -12 -20 Z'});S('path',{d:'M-10 18 Q0 5 10 18',fill:'none','stroke-width':2.5});}
+   else if(ILL_MEMBRANE.includes(n.glyph)){S('path',{d:'M-20 -21 Q-34 -8 -20 4 Q-31 25 -5 23 Q20 31 22 3 Q31 -18 13 -24 Z'});if(n.glyph!=='membrane_protein')S('path',{d:'M-9 -5 Q0 -14 9 -5 M-9 5 Q0 14 9 5',fill:'none',stroke:'#fff'});}
+   else if(n.glyph==='ion'){S('circle',{r:12});}
+   else if(n.glyph==='ligand'){S('path',{d:'M-14 -7 L0 -15 L14 -7 L14 7 L0 15 L-14 7 Z'});}
+   else if(n.glyph==='signal'){S('path',{d:'M3 -24 L-17 4 L-3 4 L-7 24 L19 -8 L4 -8 Z',fill:'#f0b34c'});}
+   else if(n.glyph==='dna'||n.glyph==='rna'||n.glyph==='filament'){S('path',{d:'M-22 -13 Q-11 -29 0 -13 T22 -13 M-22 8 Q-11 24 0 8 T22 8',fill:'none','stroke-width':n.glyph==='filament'?6:3,stroke:color});if(n.glyph==='dna')for(const x of [-16,-8,0,8,16])S('line',{x1:x,x2:x,y1:-12,y2:8,stroke:'#a4a0ce'});}
+   else if(n.glyph==='chromosome'){S('path',{d:'M-13 -21 L13 21 M13 -21 L-13 21',fill:'none',stroke:color,'stroke-width':11,'stroke-linecap':'round'});}
+   else if(n.glyph==='complex'||n.glyph==='ribosome'){S('ellipse',{cx:-9,cy:3,rx:17,ry:14});S('ellipse',{cx:10,cy:-5,rx:16,ry:13});}
+   else if(n.glyph==='process'){S('rect',{x:-18,y:-13,width:36,height:26,rx:13,fill:'#e5f1eb'});S('path',{d:'M-10 0 H10 M4 -6 L10 0 L4 6',fill:'none','stroke-width':2});}
+   else if(n.glyph==='metabolite'){S('ellipse',{rx:17,ry:13});}
+   else {S('path',{d:'M-18 -9 Q-32 -25 -4 -21 Q18 -28 24 -7 Q33 14 12 20 Q-12 30 -21 10 Z'});}
+   // Numbered markers link a crowded illustration to full readable labels.
+   make('circle',{cx:19,cy:-20,r:10,fill:active?'#1f6956':'#90a49c',stroke:'#fff','stroke-width':1.7},g);text(19,-16,String(idx+1),g,{'font-size':11,fill:'#fff','font-weight':750});activate(g,()=>{nodeDetail(n);draw();});
+  }
+  const overlaps=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+  const obstacles=[...reserved,...[...pos.values()].map(q=>({x:q.x-27,y:q.y-31,w:54,h:57}))];
+  for(const [idx,n] of d.nodes.entries()){
+   const q=pos.get(n.id),lines=split(n.label,20),tw=Math.max(...lines.map(t=>t.length))*7.5+10,th=lines.length*15+7;
+   const candidates=[{x:q.x-tw/2,y:q.y+29},{x:q.x+34,y:q.y-th/2},{x:q.x-tw-34,y:q.y-th/2},{x:q.x-tw/2,y:q.y-th-34}].map(c=>({...c,w:tw,h:th}));
+   const box=candidates.find(c=>c.x>=5&&c.y>=5&&c.x+c.w<=W-5&&c.y+c.h<=H-5&&!obstacles.some(o=>overlaps(c,o)));if(!box)continue;obstacles.push(box);
+   const active=mode==='all'||activeNodes.has(n.id)||selected===n.id,g=make('g',{opacity:active?1:.48,role:'button',tabindex:0,'aria-label':n.label},labelLayer);make('rect',{x:box.x,y:box.y,width:box.w,height:box.h,rx:6,fill:'#fff',opacity:.93},g);lines.forEach((t,i)=>text(box.x+box.w/2,box.y+13+i*15,t,g,{'font-weight':650,'font-size':14}));activate(g,()=>{nodeDetail(n);draw();});
+  }
+ }
+ showPhase(0);
+}
+
 function diagramDraw(root,d){
+ if(d?.illustration){illustrationDraw(root,d);return;}
  if(d?.scene){if(d.renderWarning)el('p',String(d.renderWarning).slice(0,500),root).className='cm-model-insight';const sequence=d.representation==='sequence'&&bioSceneValid(d)&&bioSceneSequence(d);if(sequence)cmSequenceDraw(root,d,sequence);else bioSceneRender(root,d);return;}
  const controls=el('div',null,root), area=el('div',null,root), detail=el('div','Touche un élément pour découvrir son rôle.',root);controls.className='diagram-modes';area.className='diagram-canvas';detail.className='diagram-detail';detail.setAttribute('aria-live','polite');let mode='explore',hidden=new Set(),step=0,chosen=[];
  const byId=new Map(d.nodes.map(n=>[n.id,n]));const ordered=[];const remaining=new Set(d.nodes.map(n=>n.id));while(remaining.size){const id=[...remaining].find(id=>!d.edges.some(e=>e.to===id&&e.from!==id&&remaining.has(e.from)&&e.type!=='association'))||[...remaining][0];ordered.push(byId.get(id));remaining.delete(id)}
