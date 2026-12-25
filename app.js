@@ -3520,9 +3520,9 @@ function renderCMSlideStudio(root,options){
   const format=pick(custom,'Format du schéma',[['illustration','Illustration biologique interactive'],['auto','Réseau ou chronologie automatique'],['sequence','Étapes / chronologie'],['trajectory','Courbe qualitative / évolution'],['spatial','Compartiments biologiques']]);
   el('small','Une demande IA à ton initiative. La diapo et le contexte du cours sont transmis après autorisation. Pour une notion hors du support, Gemini doit signaler le complément. Schéma qualitatif à vérifier.',custom);
   const state=el('p','',custom);state.setAttribute('role','status');
-  button(custom,'Générer et enregistrer',async()=>{const requestedFormat=format.value;try{const d=await options.generate(topic.value.trim(),requestedFormat);if(!panel.isConnected)return;options.diagrams.unshift(d);drawSaved();state.textContent='Schéma enregistré pour cette diapo et dans Schémas.';saved.firstElementChild.open=true;}catch(e){if(!panel.isConnected)return;if(format.value===requestedFormat&&requestedFormat!=='sequence'&&requestedFormat!=='illustration'&&/Scène biologique incohérente|Évolution qualitative (?:non conforme|indisponible)/.test(e.message||'')){format.value='sequence';state.textContent='Le premier schéma n’a pas passé le contrôle. Le format Étapes / chronologie est sélectionné : relance si tu souhaites une chronologie (nouvel appel IA).';}else state.textContent=e.message;}});
+  button(custom,'Générer et enregistrer',async()=>{const requestedFormat=format.value;try{const d=await options.generate(topic.value.trim(),requestedFormat);if(!panel.isConnected)return;options.diagrams.unshift(d);drawSaved();state.textContent=d.partial?'Illustration partielle enregistrée pour cette diapo. Consulte les limites indiquées sur le schéma.':'Schéma enregistré pour cette diapo et dans Schémas.';saved.firstElementChild.open=true;}catch(e){if(!panel.isConnected)return;if(format.value===requestedFormat&&requestedFormat!=='sequence'&&requestedFormat!=='illustration'&&/Scène biologique incohérente|Évolution qualitative (?:non conforme|indisponible)/.test(e.message||'')){format.value='sequence';state.textContent='Le premier schéma n’a pas passé le contrôle. Le format Étapes / chronologie est sélectionné : relance si tu souhaites une chronologie (nouvel appel IA).';}else state.textContent=e.message;}});
   const saved=el('div',null,panel);const drawSaved=()=>{
-   saved.replaceChildren();for(const d of options.diagrams){const box=el('details',null,saved);el('summary',d.title+' · schéma IA enregistré',box);let shown=false;box.addEventListener('toggle',()=>{if(box.open&&!shown){shown=true;diagramDraw(box,d)}})}
+   saved.replaceChildren();for(const d of options.diagrams){const box=el('details',null,saved);el('summary',d.title+(d.partial?' · illustration partielle IA enregistrée':' · schéma IA enregistré'),box);let shown=false;box.addEventListener('toggle',()=>{if(box.open&&!shown){shown=true;diagramDraw(box,d)}})}
   };drawSaved();
   const models=el('details',null,panel);el('summary','Modèles intégrés · hors ligne',models);
   const optionsGrid=el('div',null,models);optionsGrid.className='cm-studio-options';const demos=el('div',null,models);
@@ -3699,10 +3699,44 @@ function bioSceneRender(root,d){
  setMode('all');
 }
 
+// Display-only arrangement: preserve every region, actor, anchor and biological link.
+ // A single active compartment (possibly nested) gets a compact, enlarged scene.
+function illustrationDisplayLayout(original){
+ const all=original.illustration.regions,actors=original.nodes;
+ const occupied=new Set(actors.map(n=>n.region));
+ if(occupied.size!==1||actors.some(n=>n.anchor!=='inside'))return {diagram:original,focused:false};
+ const id=actors[0].region,chain=[],map=new Map(all.map(r=>[r.id,r]));
+ let current=map.get(id);while(current){chain.unshift(current.id);current=map.get(current.parent);}
+ if(chain.length!==all.length||chain.length>3)return {diagram:original,focused:false};
+ const draft=JSON.parse(JSON.stringify(original)),rs=draft.illustration.regions,rmap=new Map(rs.map(r=>[r.id,r]));
+ // Keep margins above each child so the containing region remains visible and labelled.
+ let box={x:3,y:17,w:94,h:66};
+ for(const rid of chain){
+  const r=rmap.get(rid);Object.assign(r,box);
+  box={x:box.x+box.w*.075,y:box.y+box.h*.15,w:box.w*.85,h:box.h*.75};
+ }
+ const target=rmap.get(id),ns=draft.nodes;
+ const spread=(key,min,max)=>{
+  const vs=ns.map(n=>n[key]),lo=Math.min(...vs),hi=Math.max(...vs),span=hi-lo;
+  if(span<3){for(const n of ns)n[key]=50+(n[key]-(lo+hi)/2);return;}
+  for(const n of ns)n[key]=min+(n[key]-lo)/span*(max-min);
+ };
+ // Only expand a cluster; never rearrange graph topology, infer contact, or change membrane side.
+ // Oval corner restrictions are checked below by the original validator.
+ const oval=target.shape==='oval';
+ spread('x',oval?23:16,oval?77:84);
+ spread('y',oval?29:25,oval?71:75);
+ if(!illustrationValid(draft))return {diagram:original,focused:false};
+ return {diagram:draft,focused:true};
+}
+
 function illustrationDraw(root,d){
  if(!illustrationValid(d)){el('p','Illustration non conforme : affichage indisponible.',root);return;}
+ const layout=illustrationDisplayLayout(d);d=layout.diagram;
  const ill=d.illustration,regionMap=new Map(ill.regions.map(r=>[r.id,r])),byId=new Map(d.nodes.map(n=>[n.id,n])),edgeMap=new Map(d.edges.map(e=>[e.id,e]));
  const pos=new Map(d.nodes.map(n=>[n.id,illustrationPoint(n,regionMap.get(n.region))]));
+ const minGap=Math.min(...[...pos.values()].flatMap((a,i)=>[...pos.values()].slice(i+1).map(b=>Math.hypot(a.x-b.x,a.y-b.y))));
+ const symbolScale=layout.focused?Math.max(1,Math.min(1.38,minGap/82)):1;
  const W=ILL_W,H=ILL_H,ns='http://www.w3.org/2000/svg',uid='ill'+Math.random().toString(36).slice(2);
  const panel=el('section',null,root);panel.className='ill-studio';
  el('small','Illustration IA qualitative · non à l’échelle · à vérifier dans le cours',panel);
@@ -3719,7 +3753,7 @@ function illustrationDraw(root,d){
  function details(title,body,extra=''){info.replaceChildren();el('strong',title,info);el('p',body,info);if(extra)el('small',extra,info);}
  function nodeDetail(n){selected=n.id;details(n.label,n.description,regionMap.get(n.region).label+(n.cargo?' · Contenu : '+n.cargo:'')+' · '+d.edges.filter(e=>e.from===n.id||e.to===n.id||e.via===n.id).map(e=>e.label).join(' · '));}
  function edgeDetail(e){details(ILL_RELATIONS[e.type]+' : '+byId.get(e.from).label+' → '+byId.get(e.to).label,e.label,e.via?'Via '+byId.get(e.via).label:'');}
- function showPhase(i){mode='phase';phase=Math.max(0,Math.min(phases.length-1,i));selected=null;draw();details((phase+1)+' / '+phases.length+' · '+phases[phase].title,phases[phase].description);}
+ function showPhase(i){mode='phase';phase=Math.max(0,Math.min(phases.length-1,i));selected=null;draw();details((phase+1)+' / '+phases.length+' · '+phases[phase].title,phases[phase].description,typeof phases[phase].warning==='string'?phases[phase].warning.slice(0,300):'');}
  const explore=button(nav,'Vue complète',()=>{mode='all';selected=null;draw();details('Explore le schéma','Touche une structure, un acteur ou une flèche pour afficher son rôle.');});
  const prev=button(nav,'← Précédent',()=>showPhase(phase-1)),next=button(nav,'Suivant →',()=>showPhase(phase+1));
  const scale=button(nav,'Agrandir',()=>{zoom=!zoom;scale.textContent=zoom?'Ajuster':'Agrandir';draw();});
@@ -3731,14 +3765,14 @@ function illustrationDraw(root,d){
   const p=phases[phase],activeNodes=new Set(p.nodes),activeEdges=new Set(p.edges);
   for(const key of activeEdges){const e=edgeMap.get(key);activeNodes.add(e.from);activeNodes.add(e.to);if(e.via)activeNodes.add(e.via);}
   tabButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(mode==='phase'&&i===phase)));explore.setAttribute('aria-pressed',String(mode==='all'));prev.disabled=mode==='phase'&&phase===0;next.disabled=mode==='phase'&&phase===phases.length-1;
-  view.replaceChildren();const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('role','group');svg.setAttribute('aria-label',d.title+' ; '+(mode==='phase'?p.title:'vue complète'));svg.style.width=zoom?W+'px':'100%';svg.style.maxWidth=zoom?'none':'100%';view.append(svg);
+  view.replaceChildren();const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox',layout.focused?'0 94 900 532':'0 0 '+W+' '+H);svg.setAttribute('role','group');svg.setAttribute('aria-label',d.title+' ; '+(mode==='phase'?p.title:'vue complète'));svg.style.width=zoom?W+'px':'100%';svg.style.maxWidth=zoom?'none':'100%';view.append(svg);
   const make=(tag,attrs={},parent=svg,t)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(t!==undefined)n.textContent=t;parent.append(n);return n;};
   const text=(x,y,t,parent=svg,extra={})=>make('text',{x,y,fill:'#203f39','text-anchor':'middle','font-size':15,'font-family':'system-ui,sans-serif',...extra},parent,t);
   const activate=(g,fn)=>{g.style.cursor='pointer';g.onclick=fn;g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn();}};};
   const defs=make('defs');for(const [type,color] of Object.entries(colors)){if(type==='association')continue;const marker=make('marker',{id:uid+type,markerWidth:12,markerHeight:12,refX:9,refY:6,orient:'auto',markerUnits:'userSpaceOnUse'},defs);make('path',{d:type==='inhibition'?'M9 0 V12':'M1 1 L9 6 L1 11 Z',stroke:color,fill:type==='inhibition'?'none':color,'stroke-width':2},marker);}
   make('rect',{x:0,y:0,width:W,height:H,rx:16,fill:'#fcfefd'});
   const shades=['#dcefe5','#e7e2f5','#daeaf5','#f5e7cc','#e2f0f0','#f4e3df','#e8efda'];
-  const reserved=[];
+  const reserved=[],regionLabels=[];
   ill.regions.forEach((r,idx)=>{
    const x=r.x*W/100,y=r.y*H/100,w=r.w*W/100,h=r.h*H/100,mem=['cell','organelle','vesicle'].includes(r.kind),g=make('g',{role:'button',tabindex:0,'aria-label':r.label});
    const geom=r.shape==='oval'?['ellipse',{cx:x+w/2,cy:y+h/2,rx:w/2,ry:h/2}]:r.shape==='bulb_up'||r.shape==='bulb_down'?['path',{d:'M'+(x+w*.39)+' '+y+' L'+(x+w*.61)+' '+y+' L'+(x+w*.61)+' '+(y+h*.16)+' Q'+(x+w)+' '+(y+h*.19)+' '+(x+w)+' '+(y+h*.57)+' L'+(x+w)+' '+(y+h*.72)+' Q'+(x+w)+' '+(y+h)+' '+(x+w*.78)+' '+(y+h)+' L'+(x+w*.22)+' '+(y+h)+' Q'+x+' '+(y+h)+' '+x+' '+(y+h*.72)+' L'+x+' '+(y+h*.57)+' Q'+x+' '+(y+h*.19)+' '+(x+w*.39)+' '+(y+h*.16)+' Z',...(r.shape==='bulb_down'?{transform:'translate(0 '+(2*y+h)+') scale(1 -1)'}:{})}]:['rect',{x,y,width:w,height:h,rx:r.shape==='field'?8:Math.min(24,w*.12,h*.12)}];
@@ -3746,14 +3780,17 @@ function illustrationDraw(root,d){
    make(geom[0],{...geom[1],fill,stroke,'stroke-width':mem?6:1.6,...(r.kind==='space'?{'stroke-dasharray':'5 5'}:{})},g);
    if(mem)make(geom[0],{...geom[1],fill:'none',stroke:'#9bc3b2','stroke-width':2.2,'pointer-events':'none'},g);
    const lines=split(r.label,26),ly=r.shape==='bulb_up'?y+h*.31:r.shape==='oval'?y+h*.16:r.shape==='bulb_down'?y+36:y+22,lx=r.shape==='bulb_up'?x+w*.30:r.shape==='oval'?x+w/2:r.shape==='bulb_down'?x+25:x+13;
-   lines.forEach((t,i)=>text(lx,ly+i*17,t,g,{'text-anchor':r.shape==='oval'||r.shape==='bulb_up'?'middle':'start','font-weight':750,'font-size':16,'stroke':'#fff','stroke-width':2,'paint-order':'stroke'}));
+   regionLabels.push({r,lines,lx,ly});
    const lw=Math.min(w,Math.max(...lines.map(l=>l.length))*8+12);reserved.push({x:r.shape==='oval'||r.shape==='bulb_up'?lx-lw/2:lx,y:ly-17,w:lw,h:lines.length*17});
    activate(g,()=>details(r.label,({cell:'Compartiment cellulaire',organelle:'Compartiment organellaire',vesicle:'Compartiment vésiculaire',space:'Espace représenté',structure:'Structure biologique'})[r.kind]+'.', 'Les dimensions et formes sont symboliques.'));
   });
+  // Draw labels after all region fills; a nested fill can never hide its parent name.
+  const regionLegend=make('g',{'pointer-events':'none'});
+  for(const {r,lines,lx,ly} of regionLabels){lines.forEach((t,i)=>text(lx,ly+i*17,t,regionLegend,{'text-anchor':r.shape==='oval'||r.shape==='bulb_up'?'middle':'start','font-weight':750,'font-size':16,'stroke':'#fff','stroke-width':4,'paint-order':'stroke','stroke-linejoin':'round'}));}
   const pointAlong=(a,b,k)=>{const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;return {x:a.x+dx*k/len,y:a.y+dy*k/len};};
   const edgeLayer=make('g');
   for(const e of d.edges){
-   const a=pos.get(e.from),b=pos.get(e.to),active=mode==='all'||activeEdges.has(e.id),color=colors[e.type],distance=Math.hypot(a.x-b.x,a.y-b.y),start=pointAlong(a,b,Math.min(24,distance*.25)),end=pointAlong(b,a,Math.min(27,distance*.25));
+   const a=pos.get(e.from),b=pos.get(e.to),active=mode==='all'||activeEdges.has(e.id),color=colors[e.type],distance=Math.hypot(a.x-b.x,a.y-b.y),start=pointAlong(a,b,Math.min(24*symbolScale,distance*.25)),end=pointAlong(b,a,Math.min(27*symbolScale,distance*.25));
    if(Math.hypot(a.x-b.x,a.y-b.y)<12)continue;
    const g=make('g',{role:'button',tabindex:0,'aria-label':ILL_RELATIONS[e.type]+' · '+e.label,opacity:active?1:.13},edgeLayer);
    const via=e.via?pos.get(e.via):null;
@@ -3767,7 +3804,7 @@ function illustrationDraw(root,d){
   const glyphLayer=make('g'),labelLayer=make('g');
   for(const [idx,n] of d.nodes.entries()){
    const q=pos.get(n.id),active=mode==='all'||activeNodes.has(n.id)||selected===n.id,stroke='#325e59',color=glyphPalette[n.glyph],g=make('g',{transform:'translate('+q.x+' '+q.y+')',role:'button',tabindex:0,'aria-label':n.label,opacity:active?1:.37},glyphLayer);
-   const symbol=make('g',{transform:'rotate('+q.angle+')'},g),S=(tag,attrs={})=>make(tag,{fill:color,stroke,'stroke-width':1.8,...attrs},symbol);
+   const symbol=make('g',{transform:'rotate('+q.angle+') scale('+symbolScale+')'},g),S=(tag,attrs={})=>make(tag,{fill:color,stroke,'stroke-width':1.8,...attrs},symbol);
    S('circle',{r:30,fill:'none',stroke:selected===n.id?'#7256a5':'none','stroke-width':3,'pointer-events':'all'});
    if(n.glyph==='vesicle'){S('circle',{r:22,fill:'#fff2d6'});S('circle',{r:17,fill:'none',stroke:'#d6a858'});if(n.cargo){for(const [cx,cy] of [[-7,-3],[7,2],[-2,8]])S('circle',{cx,cy,r:3.6,fill:'#cb815c'});}}
    else if(n.glyph==='channel'){for(const sign of [-1,1])S('path',{d:'M-16 -23 Q-28 -7 -16 0 Q-27 12 -16 23 L-5 23 Q-13 0 -5 -23 Z',transform:'scale('+sign+' 1)'});}
@@ -3776,21 +3813,23 @@ function illustrationDraw(root,d){
    else if(n.glyph==='ion'){S('circle',{r:12});}
    else if(n.glyph==='ligand'){S('path',{d:'M-14 -7 L0 -15 L14 -7 L14 7 L0 15 L-14 7 Z'});}
    else if(n.glyph==='signal'){S('path',{d:'M3 -24 L-17 4 L-3 4 L-7 24 L19 -8 L4 -8 Z',fill:'#f0b34c'});}
-   else if(n.glyph==='dna'||n.glyph==='rna'||n.glyph==='filament'){S('path',{d:'M-22 -13 Q-11 -29 0 -13 T22 -13 M-22 8 Q-11 24 0 8 T22 8',fill:'none','stroke-width':n.glyph==='filament'?6:3,stroke:color});if(n.glyph==='dna')for(const x of [-16,-8,0,8,16])S('line',{x1:x,x2:x,y1:-12,y2:8,stroke:'#a4a0ce'});}
+   else if(n.glyph==='dna'){for(let i=0;i<7;i++){const x=-30+i*10,a=10*Math.sin(i*Math.PI/3);S('line',{x1:x,x2:x,y1:a,y2:-a,stroke:'#a4a0ce','stroke-width':2});}for(const sign of [-1,1])S('path',{d:Array.from({length:31},(_,i)=>(i?'L':'M')+(-30+i*2)+' '+(sign*10*Math.sin(i*Math.PI/15*2))).join(' '),fill:'none',stroke:color,'stroke-width':3,'stroke-linecap':'round'});}
+   else if(n.glyph==='rna')S('path',{d:'M-28 9 C-19 -18 -6 -20 2 0 S18 17 28 -8',fill:'none',stroke:color,'stroke-width':4,'stroke-linecap':'round'});
+   else if(n.glyph==='filament')S('path',{d:'M-28 -8 Q-14 -17 0 -8 T28 -8',fill:'none',stroke:color,'stroke-width':6,'stroke-linecap':'round'});
    else if(n.glyph==='chromosome'){S('path',{d:'M-13 -21 L13 21 M13 -21 L-13 21',fill:'none',stroke:color,'stroke-width':11,'stroke-linecap':'round'});}
    else if(n.glyph==='complex'||n.glyph==='ribosome'){S('ellipse',{cx:-9,cy:3,rx:17,ry:14});S('ellipse',{cx:10,cy:-5,rx:16,ry:13});}
    else if(n.glyph==='process'){S('rect',{x:-18,y:-13,width:36,height:26,rx:13,fill:'#e5f1eb'});S('path',{d:'M-10 0 H10 M4 -6 L10 0 L4 6',fill:'none','stroke-width':2});}
    else if(n.glyph==='metabolite'){S('ellipse',{rx:17,ry:13});}
    else {S('path',{d:'M-18 -9 Q-32 -25 -4 -21 Q18 -28 24 -7 Q33 14 12 20 Q-12 30 -21 10 Z'});}
    // Numbered markers link a crowded illustration to full readable labels.
-   make('circle',{cx:19,cy:-20,r:10,fill:active?'#1f6956':'#90a49c',stroke:'#fff','stroke-width':1.7},g);text(19,-16,String(idx+1),g,{'font-size':11,fill:'#fff','font-weight':750});activate(g,()=>{nodeDetail(n);draw();});
+   make('circle',{cx:19*symbolScale,cy:-20*symbolScale,r:10,fill:active?'#1f6956':'#90a49c',stroke:'#fff','stroke-width':1.7},g);text(19*symbolScale,-20*symbolScale+4,String(idx+1),g,{'font-size':11,fill:'#fff','font-weight':750});activate(g,()=>{nodeDetail(n);draw();});
   }
   const overlaps=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
-  const obstacles=[...reserved,...[...pos.values()].map(q=>({x:q.x-27,y:q.y-31,w:54,h:57}))];
+  const obstacles=[...reserved,...[...pos.values()].map(q=>({x:q.x-32*symbolScale,y:q.y-33*symbolScale,w:64*symbolScale,h:66*symbolScale}))];
   for(const [idx,n] of d.nodes.entries()){
    const q=pos.get(n.id),lines=split(n.label,20),tw=Math.max(...lines.map(t=>t.length))*7.5+10,th=lines.length*15+7;
-   const candidates=[{x:q.x-tw/2,y:q.y+29},{x:q.x+34,y:q.y-th/2},{x:q.x-tw-34,y:q.y-th/2},{x:q.x-tw/2,y:q.y-th-34}].map(c=>({...c,w:tw,h:th}));
-   const box=candidates.find(c=>c.x>=5&&c.y>=5&&c.x+c.w<=W-5&&c.y+c.h<=H-5&&!obstacles.some(o=>overlaps(c,o)));if(!box)continue;obstacles.push(box);
+   const pad=36*symbolScale;const candidates=[{x:q.x-tw/2,y:q.y+pad},{x:q.x+pad,y:q.y-th/2},{x:q.x-tw-pad,y:q.y-th/2},{x:q.x-tw/2,y:q.y-th-pad}].map(c=>({...c,w:tw,h:th}));
+   const box=candidates.find(c=>c.x>=5&&c.y>=(layout.focused?100:5)&&c.x+c.w<=W-5&&c.y+c.h<=(layout.focused?620:H-5)&&!obstacles.some(o=>overlaps(c,o)));if(!box)continue;obstacles.push(box);
    const active=mode==='all'||activeNodes.has(n.id)||selected===n.id,g=make('g',{opacity:active?1:.48,role:'button',tabindex:0,'aria-label':n.label},labelLayer);make('rect',{x:box.x,y:box.y,width:box.w,height:box.h,rx:6,fill:'#fff',opacity:.93},g);lines.forEach((t,i)=>text(box.x+box.w/2,box.y+13+i*15,t,g,{'font-weight':650,'font-size':14}));activate(g,()=>{nodeDetail(n);draw();});
   }
  }
@@ -3798,7 +3837,7 @@ function illustrationDraw(root,d){
 }
 
 function diagramDraw(root,d){
- if(d?.illustration){if(d.renderWarning)el('small',String(d.renderWarning).slice(0,300),root);illustrationDraw(root,d);return;}
+ if(d?.illustration){if(d.renderWarning||d.partial){const notice=el('p',String(d.renderWarning||'Illustration partielle : vérifier le mécanisme dans le cours.').slice(0,1000),root);notice.className=d.partial?'ill-warning':'cm-model-insight';notice.setAttribute('role','status');}illustrationDraw(root,d);return;}
  if(d?.scene){if(d.renderWarning)el('p',String(d.renderWarning).slice(0,500),root).className='cm-model-insight';const sequence=d.representation==='sequence'&&bioSceneValid(d)&&bioSceneSequence(d);if(sequence)cmSequenceDraw(root,d,sequence);else bioSceneRender(root,d);return;}
  const controls=el('div',null,root), area=el('div',null,root), detail=el('div','Touche un élément pour découvrir son rôle.',root);controls.className='diagram-modes';area.className='diagram-canvas';detail.className='diagram-detail';detail.setAttribute('aria-live','polite');let mode='explore',hidden=new Set(),step=0,chosen=[];
  const byId=new Map(d.nodes.map(n=>[n.id,n]));const ordered=[];const remaining=new Set(d.nodes.map(n=>n.id));while(remaining.size){const id=[...remaining].find(id=>!d.edges.some(e=>e.to===id&&e.from!==id&&remaining.has(e.from)&&e.type!=='association'))||[...remaining][0];ordered.push(byId.get(id));remaining.delete(id)}
